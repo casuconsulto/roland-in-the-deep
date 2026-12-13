@@ -26,6 +26,7 @@ from .pitch import haunted_blend, map_register, smooth_contour, track_f0
 from .skeleton import build_skeleton
 from .spectral import band_envelopes, griffin_lim, stft, vocoder_resynth
 from .synth import GM_PATCHES, render_events, write_midi
+from .tts import render_tts_vocal
 
 ROOT = Path(__file__).resolve().parent.parent
 RANSOM = Path.home() / "workspace" / "audio-ransom-note"
@@ -190,6 +191,11 @@ def main() -> None:
     write_wav(renders / f"{args.tag}-griffinlim.wav", sr, gl)
     write_wav(renders / f"{args.tag}-hawking-mix.wav", sr, mix_with(hawking))
     write_wav(renders / f"{args.tag}-hawking-vocal.wav", sr, hawking)
+    # actual tts, words stretched + repitched (oz's specified path)
+    tts_vocal = render_tts_vocal(words, times, map_register(contour), sr=sr,
+                                 start_s=args.start, end_s=args.end)
+    write_wav(renders / f"{args.tag}-tts-mix.wav", sr, mix_with(tts_vocal))
+    write_wav(renders / f"{args.tag}-tts-vocal.wav", sr, tts_vocal)
     write_midi(events, str(ROOT / "data" / "skeleton.mid"), analysis["tempo_bpm"])
 
     representation = {

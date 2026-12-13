@@ -172,7 +172,7 @@ def build_skeleton(
             add(t0 + j * beat, 0.2, 36 if j % 2 == 0 else 39,
                 112 if j % 2 == 0 else 104, 0, 9)
             for half in (0, 0.5):
-                add(t0 + (j + half) * beat, 0.05, 42, 38 if half else 52, 0, 9)
+                add(t0 + (j + half) * beat, 0.05, 42, 20 if half else 30, 0, 9)
 
     analysis = {
         "tempo_bpm": bpm,

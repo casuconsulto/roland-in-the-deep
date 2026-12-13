@@ -1,0 +1,132 @@
+"""actual tts, via flite (cmu_us_kal16) through ctypes.
+
+oz's correction, 2026-12-13: generate an actual tts thing, then stretch
+the individual words and repitch them according to timings and pitch.
+the hand-rolled formant synth stays in the repo as an experiment; this
+is the willow-talk/hawking-register path — a real diphone voice with
+real diction, bent onto her timing and contour word by word.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import glob
+
+import numpy as np
+
+_LIB_DIRS = ["/usr/lib/x86_64-linux-gnu", "/usr/lib", "/usr/local/lib"]
+
+
+def _find(lib: str) -> str | None:
+    for d in _LIB_DIRS:
+        hits = sorted(glob.glob(f"{d}/{lib}.so*"))
+        if hits:
+            return hits[0]
+    return None
+
+
+class _Wave(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_char_p), ("sample_rate", ctypes.c_int),
+                ("num_samples", ctypes.c_int), ("num_channels", ctypes.c_int),
+                ("samples", ctypes.POINTER(ctypes.c_short))]
+
+
+class FliteTTS:
+    """flite diphone voice. kal16 by default: male, robotic, 16khz."""
+
+    def __init__(self, voice: str = "cmu_us_kal16"):
+        flite_path = _find("libflite")
+        if flite_path is None:
+            raise RuntimeError("libflite not found; install flite or use formant path")
+        self._flite = ctypes.CDLL(flite_path)
+        for dep in ("libflite_cmulex", "libflite_usenglish", f"libflite_{voice}"):
+            path = _find(dep)
+            if path:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+        voice_lib = ctypes.CDLL(_find(f"libflite_{voice}"))
+        self._flite.flite_init()
+        register = getattr(voice_lib, f"register_{voice}")
+        register.restype = ctypes.c_void_p
+        self._voice = register(None)
+        self._flite.flite_text_to_wave.restype = ctypes.POINTER(_Wave)
+        self._flite.flite_text_to_wave.argtypes = [ctypes.c_char_p, ctypes.c_void_p]
+        self._cache: dict[str, tuple[int, np.ndarray]] = {}
+
+    def synthesize(self, text: str) -> tuple[int, np.ndarray]:
+        """synthesize text -> (sample_rate, float32 mono in [-1, 1])."""
+        key = text.lower().strip()
+        if key in self._cache:
+            return self._cache[key]
+        wave = self._flite.flite_text_to_wave(key.encode(), self._voice)
+        w = wave.contents
+        samples = np.ctypeslib.as_array(w.samples, shape=(w.num_samples,)).copy()
+        audio = samples.astype(np.float32) / 32768.0
+        # trim leading/trailing silence so word timing means the word
+        loud = np.where(np.abs(audio) > 0.02)[0]
+        if len(loud):
+            audio = audio[max(loud[0] - 80, 0) : loud[-1] + 160]
+        result = (w.sample_rate, audio)
+        self._cache[key] = result
+        return result
+
+
+def render_tts_vocal(
+    words: list[dict],
+    contour_times: np.ndarray,
+    contour_f0: np.ndarray,
+    sr: int = 22050,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+    voice: str = "cmu_us_kal16",
+) -> np.ndarray:
+    """sing the words: actual tts per word, stretched + repitched to fit.
+
+    contour_f0 should already be in the target register (see
+    pitch.map_register for the hawking mapping). each word's tts base
+    pitch is measured, then repitched by target/base and wsola-stretched
+    to the measured word span (minimum duration, capped at next word).
+    """
+    from scipy.signal import butter, lfilter
+
+    from .pitch import track_f0
+    from .stretch import fit_word, resample
+
+    if end_s is None:
+        end_s = max((w["end_s"] for w in words), default=start_s)
+    n = int((end_s - start_s) * sr)
+    out = np.zeros(n, dtype=np.float64)
+    tts = FliteTTS(voice)
+
+    for i, word in enumerate(words):
+        text = word["text"].strip(".,!?;:")
+        if not text:
+            continue
+        tts_sr, audio = tts.synthesize(text)
+        if len(audio) == 0:
+            continue
+        # measured base pitch of this tts word
+        _, f0, _ = track_f0(audio.astype(np.float64), tts_sr,
+                            fmin=60, fmax=400, hop=128, win=1024)
+        base_hz = float(np.median(f0[f0 > 0])) if (f0 > 0).any() else 110.0
+        # target pitch: median contour inside the word span
+        in_span = (contour_times >= word["start_s"]) & (contour_times <= word["end_s"]) \
+            & (contour_f0 > 0)
+        target_hz = float(np.median(contour_f0[in_span])) if in_span.any() else 115.0
+        span = word["end_s"] - word["start_s"]
+        next_start = words[i + 1]["start_s"] if i + 1 < len(words) else end_s
+        target_dur = min(max(span, 0.13), max(next_start - word["start_s"], 0.08))
+        fitted = fit_word(audio, tts_sr, target_dur, target_hz / base_hz)
+        if tts_sr != sr:
+            fitted = resample(fitted.astype(np.float64), tts_sr / sr).astype(np.float32)
+        # consistent word level: diction should not wander in volume
+        rms = float(np.sqrt(np.mean(fitted.astype(np.float64) ** 2))) or 1.0
+        fitted = fitted * min(0.20 / rms, 3.0)
+        i0 = max(0, int((word["start_s"] - start_s) * sr))
+        i1 = min(n, i0 + len(fitted))
+        if i1 > i0:
+            out[i0:i1] += fitted[: i1 - i0]
+    # de-hiss: diphone joins + resampling leave fizz above 7khz; ban it
+    b_lp, a_lp = butter(2, 7000 / (sr / 2))
+    out = lfilter(b_lp, a_lp, out)
+    peak = np.max(np.abs(out)) or 1.0
+    return (out / peak * 0.85).astype(np.float32)
