@@ -6,7 +6,8 @@ import numpy as np
 
 from roland.formant import render_vocal
 from roland.g2p import text_to_phonemes, word_to_phonemes
-from roland.pitch import haunted_blend, quantize_to_notes, smooth_contour, track_f0
+from roland.pitch import (haunted_blend, map_register, quantize_to_notes,
+                          smooth_contour, track_f0)
 
 SR = 22050
 
@@ -61,6 +62,15 @@ class TestPitch(unittest.TestCase):
         f0[20:26] = 600.0  # sustained octave-up segment
         out = smooth_contour(f0, np.ones_like(f0))
         self.assertLess(float(np.median(out[20:26])), 400.0)
+
+
+    def test_map_register_hawking(self):
+        f0 = np.array([0.0, 300.0, 380.0, 600.0])
+        out = map_register(f0, target_median_hz=115.0, compression=0.55)
+        self.assertEqual(out[0], 0.0)
+        self.assertAlmostEqual(float(np.median(out[1:])), 115.0, delta=8.0)
+        # intervals compressed: octave in, ~half-octave out
+        self.assertLess(out[3] / out[1], 1.6)
 
 
 class TestG2P(unittest.TestCase):

@@ -57,17 +57,28 @@ def _resonator(freq: float, bw: float, sr: int) -> tuple[np.ndarray, np.ndarray]
 
 
 def _phoneme_plan(phones: list[str], duration_s: float) -> list[tuple[str, float]]:
-    """allocate phoneme durations inside a word's measured time span."""
+    """allocate phoneme durations inside a word's measured time span.
+
+    phonemes have minimum durations (vowels 55ms, consonants 32ms): a
+    hawking-style voice stretched over a fast word still has to land each
+    sound, so the plan may exceed duration_s and the caller caps the
+    overflow at the next word. pitched and stretched as necessary.
+    """
     weights = []
+    minimums = []
     for p in phones:
         if p in VOWELS or p in DIPHTHONGS:
             weights.append(VOWEL_BASE_DUR * 1.25)
+            minimums.append(0.055)
         elif p in CONSONANTS:
             weights.append(CONSONANTS[p][3] * 1.5)
+            minimums.append(0.032)
         else:
             weights.append(0.05)
+            minimums.append(0.03)
     total = sum(weights) or 1.0
-    return [(p, duration_s * w / total) for p, w in zip(phones, weights)]
+    return [(p, max(duration_s * w / total, m))
+            for p, w, m in zip(phones, weights, minimums)]
 
 
 def render_vocal(
@@ -78,11 +89,14 @@ def render_vocal(
     start_s: float = 0.0,
     end_s: float | None = None,
     seed: int = 343,
+    formant_scale: float = 1.0,
 ) -> np.ndarray:
     """sing words at their measured times on the measured pitch contour.
 
     words: [{'text', 'start_s', 'end_s'}, ...] in song time. the render
     covers [start_s, end_s] and is returned as float32 mono.
+    formant_scale < 1 lowers formants toward a larger (hawking-register)
+    vocal tract; pair with pitch.map_register for the full effect.
     """
     if end_s is None:
         end_s = max((w["end_s"] for w in words), default=start_s)
@@ -102,7 +116,7 @@ def render_vocal(
     frame = int(0.005 * sr)  # 5ms control frames
     # resonator states for 3 formants + fricative band
     states: list[np.ndarray | None] = [None, None, None, None]
-    prev_formants = np.array(VOWELS["AH"], dtype=float)
+    prev_formants = np.array(VOWELS["AH"], dtype=float) * formant_scale
 
     def run_resonator(idx: int, sig: np.ndarray, freq: float, bw: float) -> np.ndarray:
         b, a = _resonator(freq, bw, sr)
@@ -113,7 +127,7 @@ def render_vocal(
         states[idx] = zo
         return y
 
-    for word in words:
+    for wi, word in enumerate(words):
         phones = word_to_phonemes(word["text"])
         if not phones:
             continue
@@ -121,10 +135,14 @@ def render_vocal(
         if w_end <= start_s or w_start >= end_s:
             continue
         plan = _phoneme_plan(phones, max(w_end - w_start, 0.05))
+        # stretched phonemes may overflow the word, never into the next one
+        next_start = words[wi + 1]["start_s"] if wi + 1 < len(words) else end_s
         cursor = w_start
         for phone, dur in plan:
-            seg_start, seg_end = cursor, cursor + dur
+            seg_start, seg_end = cursor, min(cursor + dur, next_start)
             cursor = seg_end
+            if seg_end <= seg_start:
+                continue
             i0 = max(0, int((seg_start - start_s) * sr))
             i1 = min(n, int((seg_end - start_s) * sr))
             if i1 <= i0:
@@ -139,10 +157,11 @@ def render_vocal(
                 if phone in VOWELS or phone in DIPHTHONGS:
                     if phone in DIPHTHONGS:
                         a_v, b_v = DIPHTHONGS[phone]
-                        fa, fb = np.array(VOWELS[a_v], dtype=float), np.array(VOWELS[b_v], dtype=float)
+                        fa = np.array(VOWELS[a_v], dtype=float) * formant_scale
+                        fb = np.array(VOWELS[b_v], dtype=float) * formant_scale
                         target = fa + (fb - fa) * t_frac
                     else:
-                        target = np.array(VOWELS[phone], dtype=float)
+                        target = np.array(VOWELS[phone], dtype=float) * formant_scale
                     # coarticulation: glide from the previous vowel's
                     # formants into this one over the first 40% — vowel
                     # identity lives in the trajectory, not just the target

@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .formant import render_vocal
-from .pitch import haunted_blend, smooth_contour, track_f0
+from .pitch import haunted_blend, map_register, smooth_contour, track_f0
 from .skeleton import build_skeleton
 from .spectral import band_envelopes, griffin_lim, stft, vocoder_resynth
 from .synth import GM_PATCHES, render_events, write_midi
@@ -153,7 +153,11 @@ def main() -> None:
     window_vocal = vocal[int(args.start * sr) : int(args.end * sr)]
     env_times, env, edges = band_envelopes(vocal, sr)
     ghost = vocoder_resynth(env_times, env, edges, times, contour, sr=sr,
-                            start_s=args.start, end_s=args.end)
+                            start_s=args.start, end_s=args.end, words=words)
+    # hawking register: willow-talk/dec-talk voice, pitched and stretched
+    hawking = render_vocal(words, times, map_register(contour), sr=sr,
+                           start_s=args.start, end_s=args.end,
+                           formant_scale=0.85)
     magnitude = np.abs(stft(window_vocal))
     np.savez_compressed(ROOT / "data" / "spectral-magnitude.npz",
                         magnitude=magnitude.astype(np.float32),
@@ -184,6 +188,8 @@ def main() -> None:
     write_wav(renders / f"{args.tag}-ghost-mix.wav", sr, mix_with(ghost))
     write_wav(renders / f"{args.tag}-ghost-vocal.wav", sr, ghost)
     write_wav(renders / f"{args.tag}-griffinlim.wav", sr, gl)
+    write_wav(renders / f"{args.tag}-hawking-mix.wav", sr, mix_with(hawking))
+    write_wav(renders / f"{args.tag}-hawking-vocal.wav", sr, hawking)
     write_midi(events, str(ROOT / "data" / "skeleton.mid"), analysis["tempo_bpm"])
 
     representation = {

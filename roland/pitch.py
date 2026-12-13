@@ -134,6 +134,26 @@ def haunted_blend(f0: np.ndarray, dial: float) -> np.ndarray:
     return out
 
 
+def map_register(
+    f0: np.ndarray, target_median_hz: float = 115.0, compression: float = 0.55
+) -> np.ndarray:
+    """transpose a contour into another voice's register, intervals compressed.
+
+    a stephen-hawking-style synth voice cannot belt at 380hz and stay
+    intelligible; it lives around 115hz. this maps the contour's median
+    there and compresses melodic intervals (and vibrato/slide depth) by
+    `compression` in log domain, so the phrasing shape survives the move.
+    """
+    out = f0.copy()
+    voiced = f0 > 0
+    if voiced.sum() == 0:
+        return out
+    median_log = np.median(np.log2(f0[voiced]))
+    mapped = np.log2(target_median_hz) + compression * (np.log2(np.maximum(f0, 1)) - median_log)
+    out[voiced] = 2 ** mapped[voiced]
+    return out
+
+
 def contour_at(
     times: np.ndarray, f0: np.ndarray, query_s: np.ndarray, fallback_hz: float = 220.0
 ) -> np.ndarray:

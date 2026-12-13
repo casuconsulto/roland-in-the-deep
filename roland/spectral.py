@@ -99,11 +99,17 @@ def vocoder_resynth(
     end_s: float | None = None,
     pitch_shift_semitones: float = 0.0,
     seed: int = 343,
+    words: list[dict] | None = None,
 ) -> np.ndarray:
     """excite stored band envelopes with a pulse train at the contour pitch.
 
     unvoiced/low-confidence moments get noise excitation instead, so
     fricatives stay fricative. the envelope is hers; the voice is not.
+
+    words (optional) make her sing consistently: inside sung spans the
+    envelope gets a floor and short gaps are bridged, so the ghost does
+    not drop out mid-phrase; outside them it falls silent instead of
+    hissing at the furniture.
     """
     if end_s is None:
         end_s = float(env_times[-1])
@@ -117,19 +123,57 @@ def vocoder_resynth(
     rng = np.random.default_rng(seed)
     noise = rng.standard_normal(n)
 
+    # smooth envelopes over time first: frame-rate jitter reads as hiss
+    env_smooth = env.copy()
+    k = 5
+    padded = np.pad(env, ((k // 2, k // 2), (0, 0)), mode="edge")
+    env_smooth = np.stack(
+        [np.convolve(padded[:, b], np.ones(k) / k, mode="valid")
+         for b in range(env.shape[1])], axis=1)
+    # de-hiss: roll off the top bands, where stem bleed and noise live
+    centres = np.sqrt(edges[:-1] * edges[1:])
+    env_smooth *= np.where(centres > 4000, 0.35, 1.0)
+    env_smooth *= np.where(centres > 6500, 0.15, 1.0)
+
     # per-sample band envelopes, interpolated from frame rate
     env_sample = np.stack(
-        [np.interp(sample_times, env_times, env[:, b]) for b in range(env.shape[1])],
+        [np.interp(sample_times, env_times, env_smooth[:, b])
+         for b in range(env.shape[1])],
         axis=1,
     )
     total_env = env_sample.sum(axis=1)
-    # voicing guess: strong low-band energy relative to total = voiced
+
+    # consistent singing: floor + gap-bridging inside sung spans, silence out
+    gate = np.ones(n)
+    if words:
+        sung = np.zeros(n, dtype=bool)
+        for w in words:
+            i0 = max(0, int((w["start_s"] - start_s) * sr))
+            i1 = min(n, int((w["end_s"] - start_s) * sr))
+            sung[i0:i1] = True
+        # bridge gaps shorter than 0.4s between words (breaths inside phrases)
+        idx = np.where(sung)[0]
+        if len(idx):
+            gaps = np.diff(idx)
+            for a, gap in zip(idx[:-1], gaps):
+                if 1 < gap < int(0.4 * sr):
+                    sung[a : a + gap] = True
+        floor = np.percentile(total_env[sung], 35) if sung.any() else 0.0
+        scale = np.where(sung & (total_env < floor),
+                         floor / np.maximum(total_env, 1e-9), 1.0)
+        env_sample = env_sample * np.minimum(scale, 4.0)[:, None]
+        total_env = env_sample.sum(axis=1)
+        gate = sung.astype(float)
+        kernel = np.ones(1024) / 1024
+        gate = np.convolve(np.pad(gate, 512, mode="edge"), kernel, mode="valid")[:n]
+
+    # voicing guess: strong low-band energy relative to total = voiced.
+    # biased toward pulse: noise excitation is the hiss, use it sparingly.
     low_ratio = env_sample[:, :6].sum(axis=1) / np.maximum(total_env, 1e-9)
-    voiced_mix = np.clip((low_ratio - 0.25) * 3, 0, 1)
-    # smooth the voicing mix so it doesn't chatter
+    voiced_mix = np.clip((low_ratio - 0.12) * 3, 0.35, 1)
     kernel = np.ones(512) / 512
     voiced_mix = np.convolve(np.pad(voiced_mix, 256, mode="edge"), kernel, mode="valid")[:n]
-    excitation = voiced_mix * pulse + (1 - voiced_mix) * noise * 0.7
+    excitation = voiced_mix * pulse + (1 - voiced_mix) * noise * 0.22
 
     out = np.zeros(n)
     for b in range(env.shape[1]):
@@ -141,8 +185,9 @@ def vocoder_resynth(
         band_sig = lfilter(bb, aa, excitation)
         # normalize band gain roughly by bandwidth so envelopes mean energy
         out += band_sig * env_sample[:, b] * np.sqrt(edges[b + 1] - edges[b]) / 22.0
-    # gentle presence lift
-    b_lp, a_lp = butter(1, 3000 / (sr / 2))
-    out = out + 0.5 * (out - lfilter(b_lp, a_lp, out))
+    # hiss filter: nothing musical in this voice lives above 6.5khz,
+    # and the gate keeps silence silent between phrases
+    b_lp, a_lp = butter(2, 6500 / (sr / 2))
+    out = lfilter(b_lp, a_lp, out) * gate
     peak = np.max(np.abs(out)) or 1.0
     return (out / peak * 0.85).astype(np.float32)
