@@ -93,18 +93,18 @@ class TestFormant(unittest.TestCase):
         self.assertLessEqual(float(np.max(np.abs(out))), 0.86)
 
     def test_render_follows_contour(self):
-        # same word sung low vs high: spectral centroid should rise
+        # same word sung low vs high: re-tracked f0 should follow the contour
         words = [{"text": "ah", "start_s": 0.0, "end_s": 0.8}]
         times = np.arange(0, 0.9, 0.01)
         low = render_vocal(words, times, np.full_like(times, 130.0), sr=SR, end_s=0.9)
         high = render_vocal(words, times, np.full_like(times, 520.0), sr=SR, end_s=0.9)
 
-        def centroid(x):
-            spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
-            freqs = np.fft.rfftfreq(len(x), 1 / SR)
-            return float((spec * freqs).sum() / spec.sum())
+        def median_f0(x):
+            _, f0, _ = track_f0(x.astype(np.float64), SR)
+            return float(np.median(f0[f0 > 0]))
 
-        self.assertGreater(centroid(high), centroid(low))
+        self.assertAlmostEqual(median_f0(low), 130.0, delta=25.0)
+        self.assertAlmostEqual(median_f0(high), 520.0, delta=80.0)
 
 
 if __name__ == "__main__":

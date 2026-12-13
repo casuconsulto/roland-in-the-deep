@@ -24,6 +24,7 @@ import numpy as np
 from .formant import render_vocal
 from .pitch import haunted_blend, smooth_contour, track_f0
 from .skeleton import build_skeleton
+from .spectral import band_envelopes, griffin_lim, stft, vocoder_resynth
 from .synth import GM_PATCHES, render_events, write_midi
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,6 +116,10 @@ def main() -> None:
     ap.add_argument("--end", type=float, default=98.0)
     ap.add_argument("--dial", type=float, default=0.85,
                     help="haunted dial: 0 robot karaoke, 1 full possession")
+    ap.add_argument("--pitch-shift", type=float, default=0.0,
+                    help="semitones to shift the re-performed vocal")
+    ap.add_argument("--tag", default="proof",
+                    help="output filename prefix in renders/")
     args = ap.parse_args()
     sr = 22050
 
@@ -129,6 +134,9 @@ def main() -> None:
     voiced = f0 > 0
     in_window = voiced & (times >= args.start) & (times <= args.end)
     contour = haunted_blend(f0, args.dial)
+    if args.pitch_shift:
+        contour = np.where(contour > 0,
+                           contour * 2 ** (args.pitch_shift / 12), contour)
 
     words = [w for w in layers["words"]
              if w["end_s"] > args.start and w["start_s"] < args.end]
@@ -140,17 +148,42 @@ def main() -> None:
     vocal_render = render_vocal(words, times, contour, sr=sr,
                                 start_s=args.start, end_s=args.end)
     backing = render_events(events, sr=sr)
-    n = max(len(vocal_render), len(backing))
-    mix = np.zeros(n, dtype=np.float64)
-    mix[: len(backing)] += backing * 0.75
-    mix[: len(vocal_render)] += vocal_render * 0.95
-    peak = np.max(np.abs(mix)) or 1.0
-    mix = (mix / peak * 0.92).astype(np.float32)
+
+    # spectral ghosts (oz's fft avenue): band-envelope vocoder + griffin-lim
+    window_vocal = vocal[int(args.start * sr) : int(args.end * sr)]
+    env_times, env, edges = band_envelopes(vocal, sr)
+    ghost = vocoder_resynth(env_times, env, edges, times, contour, sr=sr,
+                            start_s=args.start, end_s=args.end)
+    magnitude = np.abs(stft(window_vocal))
+    np.savez_compressed(ROOT / "data" / "spectral-magnitude.npz",
+                        magnitude=magnitude.astype(np.float32),
+                        band_env=env.astype(np.float32), band_edges=edges)
+    gl = griffin_lim(magnitude, iterations=24, length=len(window_vocal))
+    gl = (gl / (np.max(np.abs(gl)) or 1.0) * 0.85).astype(np.float32)
+
+    def mix_with(vocal_sig: np.ndarray) -> np.ndarray:
+        """vocal forward; backing ducked under sung words. v1 buried her."""
+        n = max(len(vocal_sig), len(backing))
+        duck = np.ones(n)
+        for w in words:
+            i0 = max(0, int((w["start_s"] - args.start) * sr))
+            i1 = min(n, int((w["end_s"] - args.start) * sr))
+            duck[i0:i1] = 0.45
+        kernel = np.ones(2048) / 2048
+        duck = np.convolve(np.pad(duck, 1024, mode="edge"), kernel, mode="valid")[:n]
+        mix = np.zeros(n, dtype=np.float64)
+        mix[: len(backing)] += backing * 0.55 * duck[: len(backing)]
+        mix[: len(vocal_sig)] += vocal_sig * 1.1
+        peak = np.max(np.abs(mix)) or 1.0
+        return (mix / peak * 0.92).astype(np.float32)
 
     renders = ROOT / "renders"
-    write_wav(renders / "proof-mix.wav", sr, mix)
-    write_wav(renders / "proof-vocal.wav", sr, vocal_render)
-    write_wav(renders / "proof-backing.wav", sr, backing)
+    write_wav(renders / f"{args.tag}-mix.wav", sr, mix_with(vocal_render))
+    write_wav(renders / f"{args.tag}-vocal.wav", sr, vocal_render)
+    write_wav(renders / f"{args.tag}-backing.wav", sr, backing)
+    write_wav(renders / f"{args.tag}-ghost-mix.wav", sr, mix_with(ghost))
+    write_wav(renders / f"{args.tag}-ghost-vocal.wav", sr, ghost)
+    write_wav(renders / f"{args.tag}-griffinlim.wav", sr, gl)
     write_midi(events, str(ROOT / "data" / "skeleton.mid"), analysis["tempo_bpm"])
 
     representation = {
@@ -170,6 +203,7 @@ def main() -> None:
         "song": f"{layers['artist']} — {layers['title']}",
         "window_s": [args.start, args.end],
         "haunted_dial": args.dial,
+        "pitch_shift_semitones": args.pitch_shift,
         "patches": {k: {"gm": v, "name": GM_PATCHES[v][0],
                         "rationale": PATCH_RATIONALE[k]}
                     for k, v in PATCHES.items()},

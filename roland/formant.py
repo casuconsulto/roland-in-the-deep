@@ -35,14 +35,14 @@ CONSONANTS = {
     "W": ("liquid", 300, 0.6, 0.06), "Y": ("liquid", 270, 0.6, 0.05),
     "B": ("voiced_stop", 200, 0.4, 0.06), "D": ("voiced_stop", 200, 0.4, 0.05),
     "G": ("voiced_stop", 200, 0.4, 0.06),
-    "V": ("voiced_fric", 4000, 0.35, 0.08), "DH": ("voiced_fric", 4000, 0.3, 0.06),
-    "Z": ("voiced_fric", 5500, 0.4, 0.09), "ZH": ("voiced_fric", 3500, 0.4, 0.09),
-    "JH": ("voiced_fric", 3000, 0.45, 0.09),
-    "P": ("stop", 1200, 0.5, 0.07), "T": ("stop", 1800, 0.5, 0.06),
-    "K": ("stop", 1500, 0.5, 0.07),
-    "F": ("fric", 5000, 0.35, 0.09), "TH": ("fric", 6000, 0.3, 0.08),
-    "S": ("fric", 6500, 0.45, 0.10), "SH": ("fric", 3500, 0.45, 0.10),
-    "CH": ("fric", 3200, 0.5, 0.10), "HH": ("fric", 1500, 0.25, 0.06),
+    "V": ("voiced_fric", 4000, 0.7, 0.08), "DH": ("voiced_fric", 4000, 0.6, 0.06),
+    "Z": ("voiced_fric", 5500, 0.85, 0.09), "ZH": ("voiced_fric", 3500, 0.85, 0.09),
+    "JH": ("voiced_fric", 3000, 0.9, 0.09),
+    "P": ("stop", 1200, 1.0, 0.07), "T": ("stop", 1800, 1.0, 0.06),
+    "K": ("stop", 1500, 1.0, 0.07),
+    "F": ("fric", 5000, 0.75, 0.09), "TH": ("fric", 6000, 0.65, 0.08),
+    "S": ("fric", 6500, 0.95, 0.10), "SH": ("fric", 3500, 0.95, 0.10),
+    "CH": ("fric", 3200, 1.0, 0.10), "HH": ("fric", 1500, 0.5, 0.06),
 }
 VOWEL_BASE_DUR = 0.11
 
@@ -61,9 +61,9 @@ def _phoneme_plan(phones: list[str], duration_s: float) -> list[tuple[str, float
     weights = []
     for p in phones:
         if p in VOWELS or p in DIPHTHONGS:
-            weights.append(VOWEL_BASE_DUR * 1.6)
+            weights.append(VOWEL_BASE_DUR * 1.25)
         elif p in CONSONANTS:
-            weights.append(CONSONANTS[p][3])
+            weights.append(CONSONANTS[p][3] * 1.5)
         else:
             weights.append(0.05)
     total = sum(weights) or 1.0
@@ -96,13 +96,13 @@ def render_vocal(
     phase = np.cumsum(2 * np.pi * f0 / sr)
     # glottal-ish source: pulse train shaped by one-pole lowpass
     source = np.sin(phase) + 0.5 * np.sin(2 * phase) + 0.25 * np.sin(3 * phase)
-    source = lfilter([0.2], [1, -0.8], source)
+    source = lfilter([0.35], [1, -0.65], source)
     noise = rng.standard_normal(n)
 
     frame = int(0.005 * sr)  # 5ms control frames
     # resonator states for 3 formants + fricative band
     states: list[np.ndarray | None] = [None, None, None, None]
-    gains = [1.0, 0.55, 0.28]
+    prev_formants = np.array(VOWELS["AH"], dtype=float)
 
     def run_resonator(idx: int, sig: np.ndarray, freq: float, bw: float) -> np.ndarray:
         b, a = _resonator(freq, bw, sr)
@@ -139,14 +139,24 @@ def render_vocal(
                 if phone in VOWELS or phone in DIPHTHONGS:
                     if phone in DIPHTHONGS:
                         a_v, b_v = DIPHTHONGS[phone]
-                        fa, fb = np.array(VOWELS[a_v]), np.array(VOWELS[b_v])
-                        formants = fa + (fb - fa) * t_frac
+                        fa, fb = np.array(VOWELS[a_v], dtype=float), np.array(VOWELS[b_v], dtype=float)
+                        target = fa + (fb - fa) * t_frac
                     else:
-                        formants = np.array(VOWELS[phone], dtype=float)
-                    sig = np.zeros(j - pos)
+                        target = np.array(VOWELS[phone], dtype=float)
+                    # coarticulation: glide from the previous vowel's
+                    # formants into this one over the first 40% — vowel
+                    # identity lives in the trajectory, not just the target
+                    glide = min(t_frac / 0.4, 1.0)
+                    formants = prev_formants + (target - prev_formants) * glide
+                    if t_frac > 0.9:
+                        prev_formants = target
+                    # cascade, not parallel: formants shape each other,
+                    # which is what makes a vowel sound like itself.
+                    # a breath of noise rides along for aspiration.
+                    sig = source[pos:j] + 0.12 * noise[pos:j]
                     for k in range(3):
-                        sig += gains[k] * run_resonator(k, source[pos:j], formants[k], 90 + 60 * k)
-                    out[pos:j] += sig * env
+                        sig = run_resonator(k, sig, formants[k], 80 + 50 * k)
+                    out[pos:j] += 2.2 * sig * env
                 elif phone in CONSONANTS:
                     kind, centre, amp, _ = CONSONANTS[phone]
                     if kind in ("nasal", "liquid", "voiced_stop"):
@@ -168,5 +178,10 @@ def render_vocal(
                             decay = np.exp(-np.arange(j - b0) / (0.012 * sr))
                             out[b0:j] += amp * sig * decay
                 pos = j
+    # presence lift: diction lives at 2-5khz, and the backing lives below it
+    from scipy.signal import butter
+
+    b_lp, a_lp = butter(1, 2800 / (sr / 2))
+    out = out + 0.8 * (out - lfilter(b_lp, a_lp, out))
     peak = np.max(np.abs(out)) or 1.0
     return (out / peak * 0.85).astype(np.float32)
