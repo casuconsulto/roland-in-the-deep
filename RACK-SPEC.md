@@ -311,3 +311,35 @@ build teaches; mobile interface early; preview-first deployment through
 the driver with token-verified success if/when it deploys, switch flips
 to prod are oz's call. proof levels labeled honestly: headless tests
 are not an ear check, and the ear check is oz's.
+
+## slice 1 build notes (2026-12-13, landed same day)
+
+built as specced: transport, lookahead scheduler, section chain, mixer,
+registry + eligibility validator, tr-808 / tr-909 / tb-303 ×2, original
+demo groove (void → stack → void → stack, 118bpm, a minor), json
+import/export + indexeddb autosave. decisions the build made where the
+spec was underspecified:
+
+- **chain entries are separate from sections.** a section is a named
+  bundle; the chain is ordered `{sectionId, repeats}` entries, so the
+  same section can return later in the form (void comes back) without
+  duplicating it.
+- **pattern phase runs across repeats.** a unit's pattern step is
+  `stepInEntry % pattern.length`, so a 64-step line over a 2-bar section
+  cycles through repeats instead of truncating — the hypnosis clause,
+  made literal.
+- **automation lanes are breakpoints, not per-step values.** a lane value
+  holds from its step until the next breakpoint; steps before the first
+  breakpoint (or with no lane) leave the knob in charge. lane editing is
+  drag-bars per step, alt-tap clears a breakpoint.
+- **editing vs assignment are separate gestures.** pattern buttons choose
+  what you edit; "use in <section>" assigns it to the current section,
+  bar-quantized while playing. section jumps likewise land on the bar.
+- **slide semantics:** a slide step portamentos from the previous gated
+  step with no envelope retrigger and the gate held through it; a slide
+  flag after a rest is just a note. gate length is computed in the pure
+  core (`gateSteps`), so it is tested headlessly.
+- **proof level:** 19/19 node tests; headless chromium load + play +
+  bar-quantized jump + phone-width screenshot, zero console errors;
+  offline-render measurement: stack rms ≈ 2× void rms. none of that is
+  an ear check — whether it grooves is oz's verdict, still owed.

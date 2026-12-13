@@ -102,22 +102,22 @@ export function createDemoProject() {
     units: {
       tr808: {
         params: { tune: 0, decay: 1.1, tone: 0.55, accentAmt: 0.8 },
-        mixer: { gain: 0.9, pan: 0, mute: false, solo: false },
+        mixer: { gain: 0.8, pan: 0, mute: false, solo: false },
         patterns: [tr808void, tr808stack],
       },
       tr909: {
         params: { tune: 0, decay: 0.9, tone: 0.75, accentAmt: 0.7 },
-        mixer: { gain: 0.75, pan: 0, mute: false, solo: false },
+        mixer: { gain: 0.65, pan: 0, mute: false, solo: false },
         patterns: [tr909void, tr909stack],
       },
       tb303a: {
         params: { cutoff: 700, resonance: 13, envmod: 0.6, decay: 0.32, accentAmt: 0.8, tune: 0, waveform: 'sawtooth' },
-        mixer: { gain: 0.8, pan: -0.15, mute: false, solo: false },
+        mixer: { gain: 0.7, pan: -0.15, mute: false, solo: false },
         patterns: [tb303avoid, tb303astack],
       },
       tb303b: {
         params: { cutoff: 1200, resonance: 10, envmod: 0.45, decay: 0.28, accentAmt: 0.7, tune: 0, waveform: 'square' },
-        mixer: { gain: 0.6, pan: 0.2, mute: false, solo: false },
+        mixer: { gain: 0.55, pan: 0.2, mute: false, solo: false },
         patterns: [tb303bvoid, tb303bstack],
       },
     },
