@@ -1,0 +1,25 @@
+# data lives outside git: audio, stems, lyrics corpus, databases, renders
+data/
+audio/
+stems/
+renders/
+*.mp3
+*.wav
+*.flac
+*.ogg
+*.m4a
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# secrets and local config
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.pyc
+.venv/
