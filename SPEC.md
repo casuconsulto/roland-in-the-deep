@@ -125,6 +125,10 @@ the aesthetic core, and a parameter rather than a binary:
   letters-dash-numbers (tb-303, tr-808, sh-101, d-50, vp-330, re-201) — as a
   preset constraint the engine can be asked to obey. whether juno-106 /
   jupiter-8 count (letter-group length cap) is still undecided.
+- amendment 2026-12-13 ~17:08 cst (oz): the palette also gets a place to
+  live — a simple rebirth-like rack environment with more roland
+  instruments available, inside which the roland in the deep cover is
+  orchestrated. sub-spec: `RACK-SPEC.md` in this repo.
 
 ## the lyric gate
 
