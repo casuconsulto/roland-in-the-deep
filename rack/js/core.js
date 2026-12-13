@@ -73,6 +73,78 @@ export const REGISTRY = [
     ],
     faceplate: { bg: '#b9bcc2', panel: '#a3a7ae', ink: '#1c1e22', accent: '#2456a6', led: '#2b6fe0' },
   },
+  {
+    id: 'tr606', manufacturer: 'roland', model: 'tr-606', kind: 'drum',
+    label: 'TR-606', tagline: 'nervous hats, ghost percussion, battery-powered anxiety',
+    voices: [
+      { id: 'bd', label: 'kick' }, { id: 'sd', label: 'snare' },
+      { id: 'lt', label: 'low tom' }, { id: 'ht', label: 'high tom' },
+      { id: 'ch', label: 'closed hat' }, { id: 'oh', label: 'open hat' },
+    ],
+    params: [
+      num('tune', 'tune', -12, 12, 0, 'st'),
+      num('decay', 'decay', 0.2, 2.5, 1, 'x'),
+      num('tone', 'tone', 0, 1, 0.65),
+      num('accentAmt', 'accent', 0, 1, 0.7),
+    ],
+    faceplate: { bg: '#3d3a33', panel: '#4c483f', ink: '#efe6d0', accent: '#c8a24a', led: '#ffd76a' },
+  },
+  {
+    id: 'sh101', manufacturer: 'roland', model: 'sh-101', kind: 'mono',
+    label: 'SH-101', tagline: 'sub reinforcement and portamento cries between phrases',
+    params: [
+      num('cutoff', 'cutoff', 80, 9000, 1800, 'hz'),
+      num('resonance', 'resonance', 0.5, 18, 6, 'q'),
+      num('envmod', 'env mod', 0, 1, 0.4),
+      num('decay', 'decay', 0.05, 2, 0.4, 's'),
+      num('sub', 'sub osc', 0, 1, 0.5),
+      num('pwm', 'pulse width', 0.05, 0.5, 0.5),
+      num('glide', 'glide', 0, 0.5, 0.08, 's'),
+      num('tune', 'tune', -12, 12, 0, 'st'),
+      enm('waveform', 'wave', ['sawtooth', 'square'], 'sawtooth'),
+    ],
+    faceplate: { bg: '#d8d5cc', panel: '#c2bfb4', ink: '#22201c', accent: '#b03a2e', led: '#e0342b' },
+  },
+  {
+    id: 'd50', manufacturer: 'roland', model: 'd-50', kind: 'poly',
+    label: 'D-50', tagline: 'glassy pads and pseudo-piano of legally distinct dignity',
+    params: [
+      num('cutoff', 'tvf cutoff', 200, 12000, 4200, 'hz'),
+      num('resonance', 'tvf reso', 0.5, 14, 2, 'q'),
+      num('brightness', 'attack partial', 0, 1, 0.65),
+      num('attack', 'attack', 0.001, 1.5, 0.01, 's'),
+      num('release', 'release', 0.05, 4, 1.2, 's'),
+      num('detune', 'detune', 0, 30, 7, 'ct'),
+      enm('preset', 'preset', ['glass pad', 'pseudo-piano', 'breath choir'], 'glass pad'),
+    ],
+    faceplate: { bg: '#1e2126', panel: '#2a2e36', ink: '#d7e3ee', accent: '#4aa3c8', led: '#7fd4ff' },
+  },
+  {
+    id: 'vp330', manufacturer: 'roland', model: 'vp-330', kind: 'poly',
+    label: 'VP-330', tagline: 'choir and strings ensemble; the vocal carrier, warming up',
+    params: [
+      num('balance', 'choir/string', 0, 1, 0.65),
+      num('attack', 'attack', 0.01, 2, 0.35, 's'),
+      num('release', 'release', 0.05, 4, 1.4, 's'),
+      num('ensemble', 'ensemble', 0, 1, 0.7),
+      num('tone', 'tone', 0, 1, 0.6),
+      enm('vowel', 'vowel', ['a', 'e', 'o', 'u'], 'a'),
+    ],
+    faceplate: { bg: '#4a4238', panel: '#5a5044', ink: '#f2e8d5', accent: '#c86a3a', led: '#ffb347' },
+  },
+  {
+    id: 're201', manufacturer: 'roland', model: 're-201', kind: 'fx',
+    label: 'RE-201', tagline: 'space echo throws; feedback slowly eating the room',
+    params: [
+      num('delayTime', 'delay time', 0.05, 1.2, 0.38, 's'),
+      num('feedback', 'feedback', 0, 0.92, 0.45),
+      num('wow', 'wow/flutter', 0, 1, 0.35),
+      num('saturation', 'tape sat', 0, 1, 0.4),
+      num('spring', 'spring verb', 0, 1, 0.25),
+      num('tone', 'tone', 0, 1, 0.55),
+    ],
+    faceplate: { bg: '#2e3a34', panel: '#3c4a42', ink: '#dce8dc', accent: '#7ab648', led: '#b8e986' },
+  },
 ];
 
 export const unitDef = (id) => REGISTRY.find((u) => u.id === id);
@@ -140,12 +212,30 @@ export const STEPS_PER_BAR = 16;
 
 export const emptyDrumStep = () => ({ on: false, accent: false });
 export const emptyMonoStep = (note = 45) => ({ note, gate: false, accent: false, slide: false });
+export const emptyChordStep = (root = 57) =>
+  ({ root, chord: 'min7', gate: false, accent: false, lengthSteps: 4 });
+
+// chord types as semitone offsets from the root. explicit note sets were
+// the other specced shape; root+type won for phone editing (one tap cycles
+// the type, root +/- moves it) and because the harmony layer thinks in
+// roots and qualities anyway.
+export const CHORD_TYPES = {
+  single: [0], power: [0, 7], maj: [0, 4, 7], min: [0, 3, 7],
+  dom7: [0, 4, 7, 10], maj7: [0, 4, 7, 11], min7: [0, 3, 7, 10],
+  sus4: [0, 5, 7], dim: [0, 3, 6],
+};
+export const chordNotes = (step) =>
+  (CHORD_TYPES[step.chord] || CHORD_TYPES.min7).map((o) => step.root + o);
 
 export function makePattern(unitId, name, length = 16) {
   const def = unitDef(unitId);
   const steps = def.kind === 'drum'
     ? Object.fromEntries(def.voices.map((v) => [v.id, Array.from({ length }, emptyDrumStep)]))
-    : Array.from({ length }, () => emptyMonoStep());
+    : def.kind === 'poly'
+      ? Array.from({ length }, () => emptyChordStep())
+      : def.kind === 'fx'
+        ? [] // effect units have no steps; patterns are automation presets
+        : Array.from({ length }, () => emptyMonoStep());
   return { name, length, steps, automation: {} };
 }
 
@@ -156,7 +246,11 @@ export function resizePattern(unitId, pattern, length) {
   const fit = (arr, make) => Array.from({ length }, (_, i) => arr[i] ? { ...arr[i] } : make());
   const steps = def.kind === 'drum'
     ? Object.fromEntries(def.voices.map((v) => [v.id, fit(pattern.steps[v.id] || [], emptyDrumStep)]))
-    : fit(pattern.steps, () => emptyMonoStep());
+    : def.kind === 'poly'
+      ? fit(pattern.steps, () => emptyChordStep())
+      : def.kind === 'fx'
+        ? []
+        : fit(pattern.steps, () => emptyMonoStep());
   const automation = {};
   for (const [pid, lane] of Object.entries(pattern.automation || {}))
     automation[pid] = Array.from({ length }, (_, i) => lane[i] ?? null);
@@ -171,6 +265,18 @@ export function automationValueAt(pattern, paramId, step) {
   for (let i = Math.min(step, lane.length - 1); i >= 0; i--)
     if (lane[i] != null) return lane[i];
   return null;
+}
+
+// record a live knob move into a pattern's automation lane at a step.
+// returns true when a breakpoint was written. enum params don't record.
+export function recordAutomation(project, unitId, patternIndex, paramId, step, value) {
+  const p = paramDef(unitId, paramId);
+  const pattern = project.units[unitId]?.patterns[patternIndex];
+  if (!p || p.type !== 'number' || !pattern) return false;
+  if (step < 0 || step >= pattern.length) return false;
+  const lane = pattern.automation[paramId] ||= Array(pattern.length).fill(null);
+  lane[step] = clampParam(unitId, paramId, value);
+  return true;
 }
 
 export function resolvedParams(project, unitId, pattern, step) {
@@ -262,6 +368,16 @@ export function eventsAt(project, globalStep) {
           slide: !!s.slide && !!prev?.gate, gateSteps, params, audible,
         });
       }
+    } else if (def.kind === 'poly') {
+      const s = pattern.steps[patternStep];
+      if (s?.gate) events.push({
+        unitId: def.id, kind: 'poly', notes: chordNotes(s), root: s.root,
+        chord: s.chord, accent: !!s.accent,
+        gateSteps: Math.max(1, s.lengthSteps || 4), params, audible,
+      });
+    } else if (def.kind === 'fx') {
+      // one event per step so automation lanes move the effect live
+      events.push({ unitId: def.id, kind: 'fx', params, audible });
     }
   }
   return { position: pos, events };
@@ -282,7 +398,7 @@ export const PROJECT_VERSION = 1;
 export function emptyUnitState(unitId) {
   return {
     params: defaultParams(unitId),
-    mixer: { gain: 0.8, pan: 0, mute: false, solo: false },
+    mixer: { gain: 0.8, pan: 0, mute: false, solo: false, send: 0 },
     patterns: [makePattern(unitId, 'pattern 1', 16)],
   };
 }
@@ -307,6 +423,7 @@ export function normalizeProject(raw) {
     state.mixer.gain = Math.min(1.5, Math.max(0, Number(state.mixer.gain) || 0));
     state.mixer.pan = Math.min(1, Math.max(-1, Number(state.mixer.pan) || 0));
     state.mixer.mute = !!state.mixer.mute; state.mixer.solo = !!state.mixer.solo;
+    state.mixer.send = Math.min(1, Math.max(0, Number(state.mixer.send) || 0));
     if (Array.isArray(u.patterns) && u.patterns.length)
       state.patterns = u.patterns.map((pat, i) => normalizePattern(def.id, pat, i));
     project.units[def.id] = state;
@@ -338,7 +455,16 @@ function normalizePattern(unitId, pat, index) {
       (pat.steps?.[v.id] || []).slice(0, length).forEach((s, i) => {
         out.steps[v.id][i] = { on: !!s?.on, accent: !!s?.accent };
       });
-  } else {
+  } else if (def.kind === 'poly') {
+    (pat.steps || []).slice(0, length).forEach((s, i) => {
+      out.steps[i] = {
+        root: Math.min(96, Math.max(12, Math.round(s?.root ?? 57))),
+        chord: CHORD_TYPES[s?.chord] ? s.chord : 'min7',
+        gate: !!s?.gate, accent: !!s?.accent,
+        lengthSteps: [1, 2, 4, 8, 16].includes(s?.lengthSteps) ? s.lengthSteps : 4,
+      };
+    });
+  } else if (def.kind !== 'fx') {
     (pat.steps || []).slice(0, length).forEach((s, i) => {
       out.steps[i] = {
         note: s?.note == null ? null : Math.min(96, Math.max(12, Math.round(s.note))),

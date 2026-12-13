@@ -6,7 +6,7 @@ import {
   paramSchemaErrors, clampParam, makePattern, resizePattern,
   automationValueAt, chainLayout, resolvePosition, eventsAt, isAudible,
   stepDuration, swingDelay, serializeProject, deserializeProject,
-  normalizeProject,
+  normalizeProject, chordNotes, recordAutomation, CHORD_TYPES,
 } from '../js/core.js';
 import { createDemoProject } from '../js/demo.js';
 
@@ -14,7 +14,7 @@ import { createDemoProject } from '../js/demo.js';
 
 test('the shipped registry passes the eligibility rule', () => {
   assert.deepEqual(validateRegistry(), []);
-  assert.equal(REGISTRY.length, 4);
+  assert.equal(REGISTRY.length, 9); // slice 2: full founding roster
 });
 
 test('boss is rejected: right shape, wrong name on the box', () => {
@@ -209,4 +209,68 @@ test('deserialize rejects junk and repairs out-of-range values', () => {
   assert.equal(fixed.bpm, 240);
   assert.equal(fixed.units.tb303a.params.cutoff, 8000);
   assert.ok(!fixed.chain.some((c) => c.sectionId === 'nope'));
+});
+
+
+// ------------------------------------------------------------- slice 2
+
+test('slice 2 roster: every founding unit registered and eligible', () => {
+  const ids = REGISTRY.map((u) => u.id);
+  for (const id of ['tr606', 'sh101', 'd50', 'vp330', 're201'])
+    assert.ok(ids.includes(id), `${id} missing`);
+  assert.deepEqual(validateRegistry(), []);
+  assert.deepEqual(paramSchemaErrors(), []);
+});
+
+test('chord steps resolve root+type to notes', () => {
+  assert.deepEqual(chordNotes({ root: 57, chord: 'min7' }), [57, 60, 64, 67]);
+  assert.deepEqual(chordNotes({ root: 60, chord: 'maj' }), [60, 64, 67]);
+  assert.deepEqual(chordNotes({ root: 50, chord: 'bogus' }), [50, 53, 57, 60]);
+  assert.ok(Object.keys(CHORD_TYPES).length >= 8);
+});
+
+test('poly and fx events resolve at a step', () => {
+  const p = createDemoProject();
+  const pat = p.units.d50.patterns[0];
+  pat.steps[0] = { root: 57, chord: 'min7', gate: true, accent: true, lengthSteps: 8 };
+  const { events } = eventsAt(p, 0);
+  const poly = events.find((e) => e.unitId === 'd50');
+  assert.deepEqual(poly.notes, [57, 60, 64, 67]);
+  assert.equal(poly.gateSteps, 8);
+  assert.ok(events.some((e) => e.unitId === 're201' && e.kind === 'fx'));
+});
+
+test('fx patterns carry automation, not steps; resize keeps lanes', () => {
+  const pat = makePattern('re201', 'throws', 16);
+  assert.deepEqual(pat.steps, []);
+  pat.automation.feedback = Array(16).fill(null);
+  pat.automation.feedback[0] = 0.8;
+  const big = resizePattern('re201', pat, 32);
+  assert.equal(big.automation.feedback.length, 32);
+  assert.equal(big.automation.feedback[0], 0.8);
+});
+
+test('automation recording writes clamped breakpoints, refuses enums', () => {
+  const p = createDemoProject();
+  assert.equal(recordAutomation(p, 'tb303a', 0, 'cutoff', 5, 99999), true);
+  assert.equal(p.units.tb303a.patterns[0].automation.cutoff[5], 8000);
+  assert.equal(recordAutomation(p, 'tb303a', 0, 'waveform', 5, 'square'), false);
+  assert.equal(recordAutomation(p, 'tb303a', 0, 'cutoff', 999, 100), false);
+  assert.equal(recordAutomation(p, 'nope', 0, 'cutoff', 0, 100), false);
+});
+
+test('mixer send normalizes and defaults to zero', () => {
+  const p = createDemoProject();
+  assert.equal(p.units.tr808.mixer.send, 0);
+  p.units.tb303a.mixer.send = 7;
+  assert.equal(normalizeProject(p).units.tb303a.mixer.send, 1);
+});
+
+test('slice 1 project json still loads (new units default in)', () => {
+  const p = createDemoProject();
+  const raw = JSON.parse(serializeProject(p));
+  for (const id of ['tr606', 'sh101', 'd50', 'vp330', 're201']) delete raw.units[id];
+  const back = deserializeProject(JSON.stringify(raw));
+  assert.ok(back.units.d50.patterns.length >= 1);
+  assert.equal(back.units.re201.mixer.send, 0);
 });
