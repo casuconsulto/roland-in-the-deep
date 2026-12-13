@@ -91,9 +91,9 @@ test('automation lane: breakpoint holds until the next, null means knob', () => 
 test('chain layout: repeats multiply section bars', () => {
   const p = createDemoProject();
   const { entries, totalSteps } = chainLayout(p);
-  assert.equal(entries.length, 4);
-  // void 2 bars x2, stack 2x2, void 2x1, stack 2x2 = 14 bars
-  assert.equal(totalSteps, 14 * 16);
+  assert.equal(entries.length, 5);
+  // void 2x2, needle 2x2, stack 2x2, void 2x1, stack 2x2 = 18 bars
+  assert.equal(totalSteps, 18 * 16);
   assert.equal(entries[1].startStep, 64);
 });
 
@@ -107,11 +107,11 @@ test('resolvePosition wraps, tracks repeats, pattern phase crosses repeats', () 
   const rep2 = resolvePosition(p, 32);
   assert.equal(rep2.sectionId, 'void');
   assert.equal(rep2.repeatIndex, 1);
-  const stack = resolvePosition(p, 64);
+  const stack = resolvePosition(p, 128);
   assert.equal(stack.sectionId, 'stack');
   assert.equal(stack.units.tr909.patternIndex, 1);
   // wrap past the end and negative steps
-  assert.equal(resolvePosition(p, 14 * 16).sectionId, 'void');
+  assert.equal(resolvePosition(p, 18 * 16).sectionId, 'void');
   assert.equal(resolvePosition(p, -1).sectionId, 'stack');
 });
 
@@ -129,23 +129,23 @@ test('eventsAt: void is sparse, stack is stacked', () => {
   const p = createDemoProject();
   const count = (from, to) => {
     let n = 0;
-    for (let s = from; s < to; s++) n += eventsAt(p, s).events.length;
+    for (let s = from; s < to; s++) n += eventsAt(p, s).events.filter((e) => e.kind !== 'fx').length;
     return n;
   };
   const voidCount = count(0, 32);
-  const stackCount = count(64, 96);
+  const stackCount = count(128, 160);
   assert.ok(voidCount > 0, 'void still grooves');
   assert.ok(stackCount > voidCount * 2, `stack ${stackCount} should dwarf void ${voidCount}`);
   // the 909 is silent in the void, present in the stack
   for (let s = 0; s < 32; s++)
     assert.ok(!eventsAt(p, s).events.some((e) => e.unitId === 'tr909'));
-  assert.ok(eventsAt(p, 64).events.some((e) => e.unitId === 'tr909' && e.voice === 'bd'));
+  assert.ok(eventsAt(p, 128).events.some((e) => e.unitId === 'tr909' && e.voice === 'bd'));
 });
 
 test('mono events: slide needs a gated predecessor, gate holds through slides', () => {
   const p = createDemoProject();
   // stack 303a: 'a1! a1 c2 a1 e2~ ...' step 3 gates into step 4 slide
-  const at3 = eventsAt(p, 64 + 3).events.find((e) => e.unitId === 'tb303a');
+  const at3 = eventsAt(p, 128 + 3).events.find((e) => e.unitId === 'tb303a');
   assert.equal(at3.slide, false);
   assert.equal(at3.gateSteps, 2); // held through the slide step
   const at4 = eventsAt(p, 64 + 4).events.find((e) => e.unitId === 'tb303a');
@@ -261,7 +261,7 @@ test('automation recording writes clamped breakpoints, refuses enums', () => {
 
 test('mixer send normalizes and defaults to zero', () => {
   const p = createDemoProject();
-  assert.equal(p.units.tr808.mixer.send, 0);
+  assert.ok(p.units.tr808.mixer.send > 0); // demo sends into the echo
   p.units.tb303a.mixer.send = 7;
   assert.equal(normalizeProject(p).units.tb303a.mixer.send, 1);
 });

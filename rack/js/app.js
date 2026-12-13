@@ -6,7 +6,7 @@ import {
   REGISTRY, unitDef, paramDef, clampParam, makePattern, resizePattern,
   PATTERN_LENGTHS, STEPS_PER_BAR, chainLayout, resolvePosition, eventsAt,
   isAudible, stepDuration, swingDelay, serializeProject, deserializeProject,
-  resolvedParams,
+  resolvedParams, recordAutomation, CHORD_TYPES,
 } from './core.js';
 import { createDemoProject } from './demo.js';
 import { createVoice } from './voices.js';
@@ -23,7 +23,7 @@ const selectedStep = Object.fromEntries(REGISTRY.map((u) => [u.id, 0])); // mono
 const laneOpen = {}; const laneParam = {};
 for (const u of REGISTRY) {
   laneOpen[u.id] = false;
-  laneParam[u.id] = u.kind === 'mono' ? 'cutoff' : 'decay';
+  laneParam[u.id] = { mono: 'cutoff', drum: 'decay', poly: u.id === 'd50' ? 'cutoff' : 'balance', fx: 'feedback' }[u.kind];
 }
 
 // ------------------------------------------------------------------- audio
@@ -35,6 +35,7 @@ let nextStepTime = 0, nextGlobalStep = 0, currentEntryIndex = 0;
 let pendingJumpEntry = null;       // bar-quantized section jump
 let pendingAssignments = [];       // bar-quantized pattern assignments
 let loopSection = false;
+let recAuto = false; // automation record arm (knob moves write breakpoints)
 const scheduled = [];              // {time, position} for the playhead
 
 function ensureAudio() {
@@ -52,18 +53,31 @@ function ensureAudio() {
     gain.connect(pan); pan.connect(masterGain);
     audioUnits[def.id] = { voice: createVoice(ctx, def, gain), gain, pan };
   }
+  // mixer sends land in the re-201 input (post-fader tap off each strip)
+  const echoIn = audioUnits.re201.voice.input;
+  for (const def of REGISTRY) {
+    if (def.kind === 'fx') continue;
+    const send = ctx.createGain();
+    send.gain.value = project.units[def.id].mixer.send || 0;
+    audioUnits[def.id].pan.connect(send); send.connect(echoIn);
+    audioUnits[def.id].send = send;
+  }
   applyAllMixer(true);
 }
 
 function applyMixer(unitId, instant = false) {
   if (!ctx) return;
   const m = project.units[unitId].mixer;
-  const { gain, pan } = audioUnits[unitId];
+  const { gain, pan, send } = audioUnits[unitId];
   const target = isAudible(project, unitId) ? m.gain : 0;
-  if (instant) { gain.gain.value = target; pan.pan.value = m.pan; }
-  else {
+  if (instant) {
+    gain.gain.value = target; pan.pan.value = m.pan;
+    if (send) send.gain.value = isAudible(project, unitId) ? (m.send || 0) : 0;
+  } else {
     gain.gain.setTargetAtTime(target, ctx.currentTime, 0.015); // mutes are immediate
     pan.pan.setTargetAtTime(m.pan, ctx.currentTime, 0.015);
+    if (send) send.gain.setTargetAtTime(
+      isAudible(project, unitId) ? (m.send || 0) : 0, ctx.currentTime, 0.015);
   }
 }
 const applyAllMixer = (instant = false) => REGISTRY.forEach((u) => applyMixer(u.id, instant));
@@ -82,6 +96,7 @@ function scheduleStep(globalStep, stepTime) {
   for (const ev of events) {
     const au = audioUnits[ev.unitId];
     if (ev.kind === 'drum') au.voice.trigger(ev.voice, time, ev.params, ev.accent);
+    else if (ev.kind === 'fx') au.voice.applyStepParams(ev.params, time);
     else { au.voice.noteOn(ev, time, stepDur); monoEventUnits.add(ev.unitId); }
   }
   // mono units without a note this step still follow their automation lane
@@ -143,7 +158,7 @@ function stop() {
   playing = false;
   clearInterval(timer);
   if (ctx) for (const def of REGISTRY)
-    if (def.kind === 'mono') audioUnits[def.id].voice.allNotesOff(ctx.currentTime);
+    audioUnits[def.id].voice.allNotesOff?.(ctx.currentTime);
   scheduled.length = 0;
   $('#playBtn').textContent = '▶ play';
   $('#playBtn').classList.remove('playing');
@@ -245,6 +260,16 @@ function knob(unitId, p) {
   const set = (v) => {
     const clamped = clampParam(unitId, p.id, v);
     project.units[unitId].params[p.id] = clamped;
+    if (recAuto && playing && ctx) {
+      // write into the pattern actually playing, at the step sounding now
+      const now = ctx.currentTime;
+      let current = null;
+      for (const sch of scheduled) if (sch.time <= now) current = sch;
+      const u = current?.position.units[unitId];
+      if (u && recordAutomation(project, unitId, u.patternIndex, p.id, u.patternStep, clamped)
+          && editPattern[unitId] === u.patternIndex && laneOpen[unitId])
+        renderLane(unitId);
+    }
     if (ctx && audioUnits[unitId].voice.setParam)
       audioUnits[unitId].voice.setParam(p.id, clamped, ctx.currentTime); // knob moves are immediate
     paint(); touch();
@@ -411,6 +436,58 @@ function renderUnitBody(unitId) {
       els.grid.append(group);
     }
     els.editor.innerHTML = '<span class="hint">tap: off → on → accent → off</span>';
+  } else if (def.kind === 'fx') {
+    els.grid.innerHTML = '<p class="hint" style="opacity:.65;margin:4px 0">send effect — no steps of its own. ' +
+      'raise the echo send on other units; this unit\'s patterns are automation presets for the throws.</p>';
+    els.editor.innerHTML = '';
+  } else if (def.kind === 'poly') {
+    for (let b = 0; b < bars; b++) {
+      const steps = document.createElement('div');
+      steps.className = 'steps';
+      for (let i = 0; i < STEPS_PER_BAR; i++) {
+        const index = b * STEPS_PER_BAR + i;
+        const st = pattern.steps[index];
+        const cell = document.createElement('button');
+        cell.className = 'step' + (i % 4 === 0 ? ' beat' : '') +
+          (st.gate ? (st.accent ? ' accent' : ' on') : '') +
+          (selectedStep[unitId] === index ? ' selected' : '');
+        cell.textContent = st.gate ? noteName(st.root) + st.chord.replace('maj7', '△7').replace('min7', 'm7').replace('min', 'm').replace('maj', '').replace('dom7', '7') : '·';
+        cell.onclick = () => {
+          if (selectedStep[unitId] === index) st.gate = !st.gate;
+          selectedStep[unitId] = index;
+          renderUnitBody(unitId); touch();
+        };
+        register(cell, index);
+        steps.append(cell);
+      }
+      els.grid.append(steps);
+    }
+    const st = pattern.steps[selectedStep[unitId]] || pattern.steps[0];
+    els.editor.innerHTML = '';
+    const mk = (label, fn, on = false) => {
+      const btn = document.createElement('button');
+      btn.textContent = label; if (on) btn.className = 'on';
+      btn.onclick = () => { fn(); renderUnitBody(unitId); touch(); };
+      els.editor.append(btn);
+    };
+    els.editor.insertAdjacentHTML('beforeend',
+      `<span>step ${selectedStep[unitId] + 1}: <b>${noteName(st.root)} ${st.chord}</b></span>`);
+    mk('gate', () => { st.gate = !st.gate; }, st.gate);
+    mk('accent', () => { st.accent = !st.accent; }, st.accent);
+    mk('chord ▸', () => {
+      const types = Object.keys(CHORD_TYPES);
+      st.chord = types[(types.indexOf(st.chord) + 1) % types.length];
+    });
+    mk('root −', () => { st.root = Math.max(24, st.root - 1); });
+    mk('root +', () => { st.root = Math.min(84, st.root + 1); });
+    mk('oct −', () => { st.root = Math.max(24, st.root - 12); });
+    mk('oct +', () => { st.root = Math.min(84, st.root + 12); });
+    mk(`len ${st.lengthSteps}`, () => {
+      const lens = [1, 2, 4, 8, 16];
+      st.lengthSteps = lens[(lens.indexOf(st.lengthSteps) + 1) % lens.length];
+    });
+    els.editor.insertAdjacentHTML('beforeend',
+      '<span class="hint">tap a step to select, tap again for gate</span>');
   } else {
     for (let b = 0; b < bars; b++) {
       const steps = document.createElement('div');
@@ -537,7 +614,7 @@ function renderUnit(def) {
   root.innerHTML = `
     <div class="unit-head">
       <span class="led"></span><h2>${def.label}</h2>
-      <span class="kind">${def.kind === 'mono' ? 'mono seq' : def.kind}</span>
+      <span class="kind">${{ mono: 'mono seq', drum: 'drum', poly: 'poly', fx: 'send fx' }[def.kind]}</span>
       <span class="tagline">${def.tagline}</span>
     </div>
     <div class="mixer"></div>
@@ -558,7 +635,8 @@ function renderUnit(def) {
   const m = project.units[def.id].mixer;
   mixer.innerHTML = `
     <label>gain <input type="range" min="0" max="1.5" step="0.01" value="${m.gain}" data-mix="gain"></label>
-    <label>pan <input type="range" min="-1" max="1" step="0.01" value="${m.pan}" data-mix="pan"></label>`;
+    <label>pan <input type="range" min="-1" max="1" step="0.01" value="${m.pan}" data-mix="pan"></label>
+    ${def.kind === 'fx' ? '' : `<label>echo send <input type="range" min="0" max="1" step="0.01" value="${m.send || 0}" data-mix="send"></label>`}`;
   for (const input of mixer.querySelectorAll('input')) {
     input.oninput = () => {
       project.units[def.id].mixer[input.dataset.mix] = Number(input.value);
@@ -655,6 +733,11 @@ function clearPlayheadKeepStep() {
 // ------------------------------------------------------------------ wiring
 
 $('#playBtn').onclick = () => (playing ? stop() : play());
+$('#recBtn').onclick = (e) => {
+  recAuto = !recAuto;
+  e.currentTarget.classList.toggle('on', recAuto);
+  e.currentTarget.textContent = recAuto ? '● rec auto' : '○ rec auto';
+};
 $('#loopBtn').onclick = (e) => {
   loopSection = !loopSection;
   e.currentTarget.classList.toggle('on', loopSection);
