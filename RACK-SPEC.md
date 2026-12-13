@@ -429,3 +429,45 @@ spec was underspecified:
   bar-quantized jump + phone-width screenshot, zero console errors;
   offline-render measurement: stack rms ≈ 2× void rms. none of that is
   an ear check — whether it grooves is oz's verdict, still owed.
+
+## slice 2 build notes (2026-12-13, landed same day)
+
+oz's instructions that day, in order: slice 1 on preview to poke
+(phone and laptop — "make sure it has both phone and mobile modes",
+read as phone mode + laptop/desktop mode), then build slice 2.
+both done; canonical switch on development, prod flip is oz's call.
+
+- **two layout modes, css-only switch.** phone (<=640px): single
+  column, >=44px touch targets, safe-area insets, sticky transport,
+  ios audio unlock on the play gesture. laptop (>=1100px): two-column
+  rack using the width, hover affordances, mouse precision. resize
+  never restarts playback or loses edits — it is the same dom.
+- **full founding roster landed**, tr-606 included (it earned its
+  faceplate: cheap voices, no crowding at either width). sh-101
+  (sub osc, pwm periodic wave, glide knob), d-50 (la caricature:
+  synthesized attack partial, tvf/tva, three presets, no rom),
+  vp-330 choir mode (formant vowel filters + ensemble chorus;
+  phrase lane still slice 3), re-201 as a send effect (saturating
+  feedback delay, wow/flutter, generated-ir spring; per-strip echo
+  send in the mixer, post-fader).
+- **chord steps are root + type**, not explicit note sets: one tap
+  cycles type, root/octave buttons move it — phone editing decided
+  it, and the harmony layer thinks in roots/qualities anyway.
+  gate length per step (1/2/4/8/16).
+- **fx patterns are automation presets.** the re-201 has no steps;
+  its patterns carry lanes (feedback/delay-time throws per section).
+- **automation recording**: arm "rec auto" in the transport, knob
+  moves write breakpoints into the pattern actually playing at the
+  step sounding now. pure helper in core, tested.
+- **demo** gained a needle section (void -> needle -> stack):
+  606 nerves + 101 needling + d-50/vp-330 first breath, then the
+  stack bloom. offline-render rms: void 0.12, needle 0.24,
+  stack 0.29 — dynamics real, peaks ~2.0 pre-compressor (the live
+  chain compresses). slice 1 project json still loads; new units
+  default in silent, reset demo for the full groove.
+- **proof level:** 26/26 node tests; headless chromium at 390px
+  and 1440px, zero console errors, zero horizontal overflow both,
+  play + bar-quantized section jump both. preview token observed
+  live through the driver; canonical serves development with the
+  pill via the ssr router (x-served-from verified both modes).
+  none of that is an ear check — oz's phone + laptop poke is owed.
