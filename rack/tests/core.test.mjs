@@ -1,0 +1,212 @@
+// node --test rack/tests/  (from repo root)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  REGISTRY, validateRegistry, eligibilityErrors, isEligible,
+  paramSchemaErrors, clampParam, makePattern, resizePattern,
+  automationValueAt, chainLayout, resolvePosition, eventsAt, isAudible,
+  stepDuration, swingDelay, serializeProject, deserializeProject,
+  normalizeProject,
+} from '../js/core.js';
+import { createDemoProject } from '../js/demo.js';
+
+// ---------------------------------------------------------- eligibility
+
+test('the shipped registry passes the eligibility rule', () => {
+  assert.deepEqual(validateRegistry(), []);
+  assert.equal(REGISTRY.length, 4);
+});
+
+test('boss is rejected: right shape, wrong name on the box', () => {
+  const boss = { id: 'ds1', manufacturer: 'boss', model: 'ds-1', kind: 'effect' };
+  assert.equal(isEligible(boss), false);
+  assert.match(eligibilityErrors(boss)[0], /not roland/);
+});
+
+test('sp-404-style sampler is rejected even though the name qualifies', () => {
+  const sp = { id: 'sp404', manufacturer: 'roland', model: 'sp-404', kind: 'sampler' };
+  assert.equal(isEligible(sp), false);
+  assert.match(eligibilityErrors(sp).join(' '), /sampler/);
+  // also when it tries to sneak in wearing a synth kind
+  assert.equal(isEligible({ ...sp, kind: 'poly', acceptsUserSamples: true }), false);
+});
+
+test('model name rule: letters-dash-numbers, cap of three letters', () => {
+  for (const ok of ['tb-303', 'tr-808', 'sh-101', 'd-50', 'vp-330', 're-201', 'jx-3p', 'mc-202'])
+    assert.equal(isEligible({ manufacturer: 'roland', model: ok, kind: 'mono' }), true, ok);
+  for (const no of ['juno-106', 'jupiter-8', 'tb303', 'tb-303x2', '303', 'tb-'])
+    assert.equal(isEligible({ manufacturer: 'roland', model: no, kind: 'mono' }), false, no);
+});
+
+// ------------------------------------------------------------- parameters
+
+test('parameter schemas are sane: stable unique ids, defaults in range', () => {
+  assert.deepEqual(paramSchemaErrors(), []);
+  for (const u of REGISTRY) assert.ok(u.params.length >= 4, u.id);
+});
+
+test('clampParam clamps numbers and validates enums', () => {
+  assert.equal(clampParam('tb303a', 'cutoff', 99999), 8000);
+  assert.equal(clampParam('tb303a', 'cutoff', 1), 80);
+  assert.equal(clampParam('tb303a', 'waveform', 'triangle'), 'sawtooth');
+  assert.equal(clampParam('tb303a', 'waveform', 'square'), 'square');
+});
+
+// --------------------------------------------------------------- patterns
+
+test('pattern lengths 16/32/64, resize preserves steps', () => {
+  const pat = makePattern('tb303a', 'p', 16);
+  pat.steps[0] = { note: 45, gate: true, accent: true, slide: false };
+  const big = resizePattern('tb303a', pat, 64);
+  assert.equal(big.steps.length, 64);
+  assert.deepEqual(big.steps[0], pat.steps[0]);
+  assert.equal(big.steps[63].gate, false);
+  const small = resizePattern('tb303a', big, 16);
+  assert.deepEqual(small.steps[0], pat.steps[0]);
+  assert.throws(() => resizePattern('tb303a', pat, 24), /bad pattern length/);
+});
+
+test('drum patterns carry every voice; mono steps carry slide', () => {
+  const drums = makePattern('tr808', 'p', 32);
+  assert.deepEqual(Object.keys(drums.steps).sort(), ['bd', 'ch', 'cp', 'lt', 'oh', 'sd']);
+  assert.equal(drums.steps.bd.length, 32);
+  const mono = makePattern('tb303b', 'p', 16);
+  assert.deepEqual(Object.keys(mono.steps[0]).sort(), ['accent', 'gate', 'note', 'slide']);
+});
+
+test('automation lane: breakpoint holds until the next, null means knob', () => {
+  const pat = makePattern('tb303a', 'p', 16);
+  pat.automation.cutoff = Array(16).fill(null);
+  pat.automation.cutoff[4] = 2000;
+  pat.automation.cutoff[12] = 500;
+  assert.equal(automationValueAt(pat, 'cutoff', 0), null);
+  assert.equal(automationValueAt(pat, 'cutoff', 4), 2000);
+  assert.equal(automationValueAt(pat, 'cutoff', 11), 2000);
+  assert.equal(automationValueAt(pat, 'cutoff', 15), 500);
+  assert.equal(automationValueAt(pat, 'resonance', 8), null);
+});
+
+// ------------------------------------------------------- sections / chain
+
+test('chain layout: repeats multiply section bars', () => {
+  const p = createDemoProject();
+  const { entries, totalSteps } = chainLayout(p);
+  assert.equal(entries.length, 4);
+  // void 2 bars x2, stack 2x2, void 2x1, stack 2x2 = 14 bars
+  assert.equal(totalSteps, 14 * 16);
+  assert.equal(entries[1].startStep, 64);
+});
+
+test('resolvePosition wraps, tracks repeats, pattern phase crosses repeats', () => {
+  const p = createDemoProject();
+  const start = resolvePosition(p, 0);
+  assert.equal(start.sectionId, 'void');
+  assert.equal(start.stepInBar, 0);
+  // second repeat of void: 303a pattern is 32 steps, section is 32 steps,
+  // so phase realigns; 303b in stack is 32 over a 32-step section too.
+  const rep2 = resolvePosition(p, 32);
+  assert.equal(rep2.sectionId, 'void');
+  assert.equal(rep2.repeatIndex, 1);
+  const stack = resolvePosition(p, 64);
+  assert.equal(stack.sectionId, 'stack');
+  assert.equal(stack.units.tr909.patternIndex, 1);
+  // wrap past the end and negative steps
+  assert.equal(resolvePosition(p, 14 * 16).sectionId, 'void');
+  assert.equal(resolvePosition(p, -1).sectionId, 'stack');
+});
+
+test('independent pattern lengths: 64-step line over 16-step drums', () => {
+  const p = createDemoProject();
+  p.units.tb303a.patterns[0] = resizePattern('tb303a', p.units.tb303a.patterns[0], 64);
+  const at40 = resolvePosition(p, 40); // still in void entry (64 steps)
+  assert.equal(at40.units.tb303a.patternStep, 40);
+  assert.equal(at40.units.tr808.patternStep, 40 % 16);
+});
+
+// ----------------------------------------------------------------- events
+
+test('eventsAt: void is sparse, stack is stacked', () => {
+  const p = createDemoProject();
+  const count = (from, to) => {
+    let n = 0;
+    for (let s = from; s < to; s++) n += eventsAt(p, s).events.length;
+    return n;
+  };
+  const voidCount = count(0, 32);
+  const stackCount = count(64, 96);
+  assert.ok(voidCount > 0, 'void still grooves');
+  assert.ok(stackCount > voidCount * 2, `stack ${stackCount} should dwarf void ${voidCount}`);
+  // the 909 is silent in the void, present in the stack
+  for (let s = 0; s < 32; s++)
+    assert.ok(!eventsAt(p, s).events.some((e) => e.unitId === 'tr909'));
+  assert.ok(eventsAt(p, 64).events.some((e) => e.unitId === 'tr909' && e.voice === 'bd'));
+});
+
+test('mono events: slide needs a gated predecessor, gate holds through slides', () => {
+  const p = createDemoProject();
+  // stack 303a: 'a1! a1 c2 a1 e2~ ...' step 3 gates into step 4 slide
+  const at3 = eventsAt(p, 64 + 3).events.find((e) => e.unitId === 'tb303a');
+  assert.equal(at3.slide, false);
+  assert.equal(at3.gateSteps, 2); // held through the slide step
+  const at4 = eventsAt(p, 64 + 4).events.find((e) => e.unitId === 'tb303a');
+  assert.equal(at4.slide, true);
+  // a slide flag after a rest is just a note
+  const q = createDemoProject();
+  q.units.tb303a.patterns[0].steps[1] = { note: 50, gate: true, accent: false, slide: true };
+  q.units.tb303a.patterns[0].steps[0].gate = false;
+  const ev = eventsAt(q, 1).events.find((e) => e.unitId === 'tb303a');
+  assert.equal(ev.slide, false);
+});
+
+test('automation reaches events: 303 cutoff climbs across the stack bar', () => {
+  const p = createDemoProject();
+  const cutoffAt = (step) =>
+    eventsAt(p, 64 + step).events.find((e) => e.unitId === 'tb303a').params.cutoff;
+  assert.equal(cutoffAt(0), 900);
+  assert.ok(cutoffAt(8) > cutoffAt(0));
+  assert.equal(cutoffAt(12), 3400);
+  // void filter stays shut
+  const voidCutoff = eventsAt(p, 0).events.find((e) => e.unitId === 'tb303a').params.cutoff;
+  assert.ok(voidCutoff < 400);
+});
+
+test('mute and solo audibility', () => {
+  const p = createDemoProject();
+  assert.equal(isAudible(p, 'tr808'), true);
+  p.units.tr808.mixer.mute = true;
+  assert.equal(isAudible(p, 'tr808'), false);
+  p.units.tb303a.mixer.solo = true;
+  assert.equal(isAudible(p, 'tr909'), false);
+  assert.equal(isAudible(p, 'tb303a'), true);
+});
+
+// ----------------------------------------------------------------- timing
+
+test('step duration and swing math', () => {
+  assert.equal(stepDuration(120), 0.125);
+  assert.equal(swingDelay(0, 0.5, 120), 0); // downbeats never move
+  assert.equal(swingDelay(1, 0.5, 120), 0.0625);
+  assert.equal(swingDelay(3, 0, 120), 0);
+  assert.equal(swingDelay(1, 9, 120), 0.75 * 0.125); // clamped
+});
+
+// ----------------------------------------------------------- serialization
+
+test('project json round-trip is lossless', () => {
+  const p = createDemoProject();
+  const back = deserializeProject(serializeProject(p));
+  assert.deepEqual(back, p);
+});
+
+test('deserialize rejects junk and repairs out-of-range values', () => {
+  assert.throws(() => deserializeProject('{"version":99}'), /version/);
+  assert.throws(() => deserializeProject('null'), /not an object/);
+  const p = createDemoProject();
+  p.bpm = 9999;
+  p.units.tb303a.params.cutoff = 10 ** 9;
+  p.chain.push({ sectionId: 'nope', repeats: 3 });
+  const fixed = normalizeProject(p);
+  assert.equal(fixed.bpm, 240);
+  assert.equal(fixed.units.tb303a.params.cutoff, 8000);
+  assert.ok(!fixed.chain.some((c) => c.sectionId === 'nope'));
+});
