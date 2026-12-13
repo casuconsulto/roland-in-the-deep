@@ -88,8 +88,13 @@ def smooth_contour(f0: np.ndarray, conf: np.ndarray, median_width: int = 5) -> n
     half = median_width // 2
     padded = np.pad(filled, half, mode="edge")
     med = np.array([np.median(padded[i : i + median_width]) for i in range(len(f0))])
-    # only replace wild deviations (> 4 semitones from local median);
-    # genuine slides and vibrato pass through untouched.
+    # octave errors first: fold frames sitting ~an octave from the local
+    # median back toward it (autocorrelation loves a strong second harmonic)
+    diff = filled - med
+    filled = np.where((diff > 0.8) & (diff < 1.2), filled - 1.0, filled)
+    filled = np.where((diff < -0.8) & (diff > -1.2), filled + 1.0, filled)
+    # then replace remaining wild deviations (> 4 semitones from local
+    # median); genuine slides and vibrato pass through untouched.
     wild = np.abs(filled - med) > 4 / 12
     cleaned = np.where(wild, med, filled)
     out[voiced] = 2 ** cleaned[voiced]

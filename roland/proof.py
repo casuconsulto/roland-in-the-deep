@@ -1,0 +1,191 @@
+"""one-song proof: rolling in the deep, end to end.
+
+reads the private corpus (audio ransom note's database + stems, by path —
+nothing copyrighted lives in this repo), extracts the representation
+layers for a window, renders the haunted version, and writes:
+  data/representation.json   layers incl. lyric text (private, gitignored)
+  data/skeleton.mid          midi skeleton (private, gitignored)
+  renders/proof-*.wav        mix / vocal-only / backing-only (gitignored)
+  renders/recipe.json        patches, dial, analysis — how to reproduce
+
+usage: python3 -m roland.proof [--start 60] [--end 98] [--dial 0.85]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import wave
+from pathlib import Path
+
+import numpy as np
+
+from .formant import render_vocal
+from .pitch import haunted_blend, smooth_contour, track_f0
+from .skeleton import build_skeleton
+from .synth import GM_PATCHES, render_events, write_midi
+
+ROOT = Path(__file__).resolve().parent.parent
+RANSOM = Path.home() / "workspace" / "audio-ransom-note"
+
+# llm patch selection for the proof (recipe, not transcription):
+# harpsichord for the piano riff because the original riff is all attack
+# and menace; synth bass for tb-303-adjacent squelch; strings + choir to
+# make the chorus feel like a haunted chapel instead of a pop record.
+PATCHES = {"keys": 6, "bass": 38, "strings": 48, "choir": 52}
+PATCH_RATIONALE = {
+    "keys": "gm 6 harpsichord — the riff is attack and menace, piano is too polite",
+    "bass": "gm 38 synth bass 1 — tb-303-adjacent, founding roland palette energy",
+    "strings": "gm 48 string ensemble — chapel walls",
+    "choir": "gm 52 choir aahs — a second fake voice haunting the first",
+    "drums": "gm channel 10 stomp/clap — the song's own heartbeat, kept",
+}
+
+
+def load_wav(path: Path) -> tuple[int, np.ndarray]:
+    with wave.open(str(path)) as w:
+        sr = w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    return sr, x.astype(np.float64) / 32768.0
+
+
+def write_wav(path: Path, sr: int, x: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pcm = (np.clip(x, -1, 1) * 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+def extract_layers(song_title: str = "Rolling in the Deep") -> dict:
+    """pull word timings + stems for a song from the private corpus."""
+    db = sqlite3.connect(f"file:{RANSOM}/ransom.db?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    song = db.execute(
+        "select song.id, artist.name artist, song.title, song.duration_s "
+        "from song join artist on artist.id = song.artist_id where song.title = ?",
+        [song_title],
+    ).fetchone()
+    if song is None:
+        raise SystemExit(f"song not in corpus: {song_title}")
+    stems = {}
+    for row in db.execute(
+        "select stem.kind, blob.ext, stem.blob_sha256 from stem "
+        "join blob on blob.sha256 = stem.blob_sha256 where stem.song_id = ?",
+        [song["id"]],
+    ):
+        stems[row["kind"]] = RANSOM / "blobs" / f"{row['blob_sha256']}.{row['ext']}"
+    words = [
+        {"text": r["text"], "start_s": r["start_s"], "end_s": r["end_s"]}
+        for r in db.execute(
+            "select w.text, w.start_s, w.end_s from word w "
+            "join phrase p on p.id = w.phrase_id where p.song_id = ? "
+            "order by w.start_s",
+            [song["id"]],
+        )
+    ]
+    return {"artist": song["artist"], "title": song["title"],
+            "duration_s": song["duration_s"], "stems": stems, "words": words}
+
+
+def ensure_mono_stems(layers: dict, sr: int = 22050) -> dict[str, Path]:
+    """decode stems to mono wav in data/ via ffmpeg (cached)."""
+    import subprocess
+
+    out = {}
+    for kind in ("vocal", "instrumental"):
+        dst = ROOT / "data" / f"{kind}.wav"
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-i", str(layers["stems"][kind]),
+                 "-ac", "1", "-ar", str(sr), str(dst)],
+                check=True,
+            )
+        out[kind] = dst
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--start", type=float, default=60.0)
+    ap.add_argument("--end", type=float, default=98.0)
+    ap.add_argument("--dial", type=float, default=0.85,
+                    help="haunted dial: 0 robot karaoke, 1 full possession")
+    args = ap.parse_args()
+    sr = 22050
+
+    layers = extract_layers()
+    stem_paths = ensure_mono_stems(layers, sr)
+    _, vocal = load_wav(stem_paths["vocal"])
+    _, instrumental = load_wav(stem_paths["instrumental"])
+
+    # pitch contour off the vocal stem
+    times, f0_raw, conf = track_f0(vocal, sr)
+    f0 = smooth_contour(f0_raw, conf)
+    voiced = f0 > 0
+    in_window = voiced & (times >= args.start) & (times <= args.end)
+    contour = haunted_blend(f0, args.dial)
+
+    words = [w for w in layers["words"]
+             if w["end_s"] > args.start and w["start_s"] < args.end]
+
+    # skeleton from the instrumental stem
+    events, analysis = build_skeleton(instrumental, sr, args.start, args.end, PATCHES)
+
+    # renders
+    vocal_render = render_vocal(words, times, contour, sr=sr,
+                                start_s=args.start, end_s=args.end)
+    backing = render_events(events, sr=sr)
+    n = max(len(vocal_render), len(backing))
+    mix = np.zeros(n, dtype=np.float64)
+    mix[: len(backing)] += backing * 0.75
+    mix[: len(vocal_render)] += vocal_render * 0.95
+    peak = np.max(np.abs(mix)) or 1.0
+    mix = (mix / peak * 0.92).astype(np.float32)
+
+    renders = ROOT / "renders"
+    write_wav(renders / "proof-mix.wav", sr, mix)
+    write_wav(renders / "proof-vocal.wav", sr, vocal_render)
+    write_wav(renders / "proof-backing.wav", sr, backing)
+    write_midi(events, str(ROOT / "data" / "skeleton.mid"), analysis["tempo_bpm"])
+
+    representation = {
+        "artist": layers["artist"], "title": layers["title"],
+        "window_s": [args.start, args.end],
+        "words": words,
+        "contour": {
+            "times_s": [round(float(t), 3) for t in times[in_window]],
+            "f0_hz": [round(float(v), 1) for v in f0[in_window]],
+            "confidence": [round(float(c), 3) for c in conf[in_window]],
+        },
+        "skeleton_analysis": analysis,
+    }
+    (ROOT / "data" / "representation.json").write_text(json.dumps(representation))
+
+    recipe = {
+        "song": f"{layers['artist']} — {layers['title']}",
+        "window_s": [args.start, args.end],
+        "haunted_dial": args.dial,
+        "patches": {k: {"gm": v, "name": GM_PATCHES[v][0],
+                        "rationale": PATCH_RATIONALE[k]}
+                    for k, v in PATCHES.items()},
+        "drums_rationale": PATCH_RATIONALE["drums"],
+        "tempo_bpm_measured": analysis["tempo_bpm"],
+        "chords_measured": analysis["bars"],
+        "words_in_window": len(words),
+        "voiced_contour_frames_in_window": int(in_window.sum()),
+        "median_f0_hz_in_window": float(np.median(f0[in_window])) if in_window.any() else None,
+        "f0_range_hz_in_window": [float(np.percentile(f0[in_window], 5)),
+                                  float(np.percentile(f0[in_window], 95))]
+        if in_window.any() else None,
+    }
+    (renders / "recipe.json").write_text(json.dumps(recipe, indent=2))
+    print(json.dumps(recipe, indent=2))
+
+
+if __name__ == "__main__":
+    main()

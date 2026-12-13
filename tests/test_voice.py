@@ -56,6 +56,12 @@ class TestPitch(unittest.TestCase):
         self.assertAlmostEqual(out[0], 200.0, delta=1.0)
         self.assertAlmostEqual(out[-1], 300.0, delta=1.0)
 
+    def test_smooth_folds_octave_errors(self):
+        f0 = np.full(51, 300.0)
+        f0[20:26] = 600.0  # sustained octave-up segment
+        out = smooth_contour(f0, np.ones_like(f0))
+        self.assertLess(float(np.median(out[20:26])), 400.0)
+
 
 class TestG2P(unittest.TestCase):
     def test_exceptions(self):
