@@ -38,6 +38,14 @@ physical object you can watch light up section by section, and poke.
    played back through it as a costume.
 3. **the naming rule** (2026-12-12): roland instruments whose names are
    letters-dash-numbers. boss is out — right shape, wrong name on the box.
+4. **circuit emulation, eventually, if possible** (oz, 2026-12-13
+   ~17:20 cst, verbatim in substance: "i eventually want to do circuit
+   emulation if possible"). caricature voices are the starting point,
+   not the destination. this supersedes this spec's original
+   caricature-forever framing, which was tacitus's proposal, never oz's
+   decision. "eventually" and "if possible" are load-bearing: it does
+   not block the roster, the cover, or shipping the toy, and feasibility
+   is per-unit, established by measurement, not declared by enthusiasm.
 
 everything below this section is tacitus's proposal unless marked
 otherwise. proposals are defaults to build against, not decisions oz has
@@ -82,10 +90,12 @@ has seen this trick before.
 
 ## the roster (proposal)
 
-founding rack, top to bottom. each unit is a *caricature voice* — the
-recognizable gesture of the instrument, synthesized live — not a circuit
-model. nobody's ear is being fooled into thinking a real 303 is in the
-room; everybody's ear should know instantly which box is playing.
+founding rack, top to bottom. each unit starts as a *caricature voice*
+— the recognizable gesture of the instrument, synthesized live — and
+climbs the fidelity ladder below as far as feasibility and ears justify
+(decision 4). at caricature level nobody's ear is fooled into thinking
+a real 303 is in the room; everybody's ear should know instantly which
+box is playing. that stays the floor, not the ceiling.
 
 | unit | kind | role in the cover |
 |---|---|---|
@@ -125,8 +135,9 @@ rebirth's essence, kept:
 
 rebirth's essence, deliberately not kept:
 
-- no attempt at sample-accurate emulation of any unit (see caricature
-  voices, above).
+- no sample-accurate emulation *as the price of admission*. rebirth
+  shipped finished; this rack ships playable and gets more faithful
+  unit by unit (decision 4, fidelity ladder below).
 - no proprietary file format nostalgia. projects are json, readable,
   diffable, hand-editable in a pinch.
 - no cd-rom-era install ritual, however funny. it opens in a browser.
@@ -216,8 +227,14 @@ so the build has a target that isn't abstract:
   from the registry; the eligibility validator tests the registry.
 - **voices:** small synth functions per unit (oscillator/noise/filter/
   envelope recipes), created per note, garbage-collected by the audio
-  graph. caricature, not emulation: each voice is maybe 30–80 lines and
-  proud of it.
+  graph. caricature first: each voice is maybe 30–80 lines and proud of
+  it. the voice interface must not paint us into a corner, though —
+  circuit-level models are stateful dsp, not per-note node recipes, so
+  the registry's voice factory is allowed to return a stateful engine
+  (audioworklet, wasm if it earns it) behind the same parameter schema.
+  a project file must survive a voice upgrade unchanged: same knobs,
+  same patterns, better physics. voice engine + version are recorded
+  in the project so a render is reproducible.
 - **scheduler:** lookahead loop over the webaudio clock resolving
   section → pattern → step → events; pure resolution logic separated
   from audio so it can be tested headlessly.
@@ -235,6 +252,66 @@ so the build has a target that isn't abstract:
   to be live and parameter-driven. borrow recipes and lessons, not code
   that assumes baking. if a shared live-voice core emerges, it can be
   extracted later for both.
+
+## the fidelity ladder (decision 4, elaborated as proposal)
+
+"circuit emulation if possible" decomposes per unit, because the roster
+is not one kind of machine:
+
+- **level 0 — caricature.** oscillator/noise/filter/envelope recipes
+  that capture the gesture. where every unit starts; stays available
+  forever as the low-cpu mode and the a/b reference.
+- **level 1 — behavioral.** the measured behavior of the circuit,
+  modeled as dsp: the 303's diode-ladder filter as a nonlinear ladder
+  with the right resonance/bass-loss interaction, accent that bumps
+  filter env and vca together the way the accent circuit does, slide
+  time constants, 808 bridged-t drum resonators with their decay
+  shapes, 909's sampled-hat-meets-analog-body split handled honestly.
+  no component-level simulation, but every knob interacts the way the
+  real knob interacts.
+- **level 2 — circuit-level.** nodal/wave-digital models derived from
+  the published schematics and service manuals: component values in,
+  behavior out, including the quirks nobody designed (filter bleed,
+  envelope overshoot, supply-rail sag under accent load). oversampled
+  where aliasing would lie about the circuit. this is the "if
+  possible" tier: possible means it runs on oz's phone at rack scale,
+  not just in an offline render.
+
+per-unit honesty about what emulation even means:
+
+- **tb-303 / sh-101 / tr-808 / tr-909 / tr-606 / vp-330:** analog
+  circuits; the ladder applies as written. the 303 filter is the
+  flagship — it is the single most identity-bearing circuit in the
+  rack, and the accent/slide/filter interaction is the instrument.
+- **d-50:** digital la synthesis. circuit emulation is the wrong frame;
+  the equivalent fidelity move is reimplementing the algorithm
+  (pcm attack partial + synthesized sustain, tvf/tva structure) with
+  our own partials. roland's pcm rom content does not get copied —
+  that is the sampler rule wearing a lab coat.
+- **re-201:** electromechanical. the fidelity move is physical
+  modeling — tape saturation, head spacing, motor wow/flutter, splice
+  and wear — not circuit simulation of its (comparatively plain)
+  electronics.
+
+rules of the climb:
+
+- **ears and measurements gate promotion.** a level-up ships when it
+  beats the level below in a/b listening and, where reference
+  recordings or published measurements exist, measures closer. "more
+  simulated" is not automatically "more right" — a wrong component
+  value faithfully simulated is still wrong.
+- **schematics are facts; roms and samples are not ours.** derive from
+  published service documentation and measured behavior. check licenses
+  before borrowing any existing model's code — the open-source 303
+  world is substantially gpl, and this repo is public; clean-room from
+  schematics is the default.
+- **cpu is a design constraint, not an afterthought.** quality tiers
+  (caricature / behavioral / circuit) selectable per unit, so the rack
+  degrades gracefully on a phone instead of dropping audio. offline
+  export can always afford the top tier.
+- **no unit blocks another.** the ladder is climbed one unit at a
+  time, in identity order (303 filter first), whenever it is climbed.
+  the cover does not wait for level 2.
 
 ## slices
 
@@ -264,14 +341,23 @@ later slice, not slice 1).
 4. **export + polish + (maybe) a home.** wav export via offline render,
    project import/export, faceplate/material pass so units feel
    different from each other and not like one skin in nine colors,
-   keyboard control, and — only if oz wants it public-facing — driver
-   deployment to a preview subdomain with the switch on dev. the cover
-   itself stays private per the parent spec; a public rack would ship
-   with the demo groove, not adele.
+   keyboard control, and driver deployment to a preview subdomain with
+   the switch on dev (oz asked for slice 1 on preview 2026-12-13, so
+   the home may arrive early; the cover itself stays private per the
+   parent spec — a public rack ships with the demo groove, not adele).
+5. **the fidelity ladder.** behavioral models first, circuit-level
+   where feasible (decision 4): 303 diode-ladder + accent circuit as
+   the flagship, then 808/909 drum voices, sh-101 filter, vp-330
+   filterbank; d-50 algorithm reimplementation and re-201 physical
+   model on their own terms. per-unit quality tiers, a/b against the
+   caricature, promotion gated by ears + measurement. open-ended by
+   design — this slice is a direction, not a deadline.
 
 ## non-goals
 
-- faithful emulation of any unit, at any slice. caricature is the spec.
+- emulation as a blocker: no unit, slice, or the cover waits on
+  circuit fidelity (decision 4 says eventually/if possible, and means
+  it). equally, no pretending caricature is the destination anymore.
 - a daw: no piano roll, audio tracks, plugin hosting, or timeline.
 - samplers and user samples, per the eligibility rule.
 - the original vocal stem anywhere near the rack.
