@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>the rack — roland in the deep</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23222127'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23ffb347'/%3E%3C/svg%3E">
 <style>
@@ -124,12 +124,32 @@
   .lane-cell .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--u-accent); opacity: .75; }
   .lane-cell.playhead { outline: 2px solid #fff; outline-offset: -2px; }
 
-  footer { max-width: 980px; margin: 0 auto; padding: 0 12px 30px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-  @media (max-width: 560px) {
+  footer { max-width: 980px; margin: 0 auto; padding: 0 12px calc(30px + env(safe-area-inset-bottom)); color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+  /* laptop/desktop mode: use the width — two-column rack, mouse precision */
+  @media (min-width: 1100px) {
+    #transport { padding-left: max(16px, calc((100vw - 1560px) / 2)); padding-right: max(16px, calc((100vw - 1560px) / 2)); }
+    #rack { max-width: 1560px; grid-template-columns: 1fr 1fr; align-items: start; padding: 18px 16px 48px; }
+    footer { max-width: 1560px; padding-left: 16px; padding-right: 16px; }
+    .step:hover { filter: brightness(1.35); }
+    .knob:hover { border-color: var(--u-accent); }
+    .lane-cell:hover { filter: brightness(1.25); }
+  }
+
+  /* phone mode: single column, >=44px touch targets, safe areas */
+  @media (max-width: 640px) {
+    #transport { padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left)); }
+    #rack { padding-left: calc(10px + env(safe-area-inset-left)); padding-right: calc(10px + env(safe-area-inset-right)); }
+    button { min-height: 44px; }
+    .mixer button, .pattern-bar button, .step-editor button, .automation button { min-height: 44px; padding: 8px 12px; }
+    .pattern-bar select, .automation select { min-height: 44px; }
+    input[type=number] { min-height: 44px; }
     .drum-row { grid-template-columns: 52px 1fr; }
-    .step { height: 34px; font-size: 9px; }
+    .step { height: 44px; font-size: 9px; }
+    .knob { width: 52px; height: 52px; }
+    .knob::after { transform-origin: 50% 22px; }
     .unit-head h2 { font-size: 19px; }
-    input[type=range] { width: 70px; }
+    input[type=range] { width: 70px; height: 44px; }
   }
 </style>
 </head>
@@ -169,6 +189,6 @@
   <p id="saveState">autosave: indexeddb</p>
 </footer>
 
-<script type="module" src="./js/app.js"></script>
+<script type="module" src="/js/app.js"></script>
 </body>
 </html>

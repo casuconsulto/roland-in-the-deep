@@ -1,0 +1,1 @@
+{"$schema":"https://openapi.vercel.sh/vercel.json","rewrites":[{"destination":"https://api.casuconsulto.click/ssr/roland-rack/","source":"/"},{"destination":"https://api.casuconsulto.click/ssr/roland-rack/:path","source":"/:path(.*)"}]}
