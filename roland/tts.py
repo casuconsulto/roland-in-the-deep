@@ -70,6 +70,26 @@ class FliteTTS:
         return result
 
 
+def capped_target_dur(target_dur: float, natural_dur: float,
+                      pitch_ratio: float,
+                      max_stretch: float | None) -> float:
+    """cap wsola stretch so a held sung note cannot smear a short word.
+
+    fit_word resamples by pitch_ratio first (duration scales by
+    1/pitch_ratio), then wsola-stretches to target_dur, so the stretch
+    factor is target_dur / (natural_dur / pitch_ratio). sung spans run
+    far longer than spoken words — in the proof window the median word
+    stretched 1.52x and 23 of 61 stretched past 2x, function words past
+    8x. capping lets the word end early inside its span instead:
+    onset timing and pitch stay hers, diction stops dissolving.
+    """
+    if max_stretch is None:
+        return target_dur
+    # fit_word clips the pitch ratio it actually applies; mirror that
+    ratio = float(np.clip(pitch_ratio, 0.6, 1.8))
+    return min(target_dur, natural_dur / ratio * max_stretch)
+
+
 def render_tts_vocal(
     words: list[dict],
     contour_times: np.ndarray,
@@ -78,6 +98,7 @@ def render_tts_vocal(
     start_s: float = 0.0,
     end_s: float | None = None,
     voice: str = "cmu_us_kal16",
+    max_stretch: float | None = None,
 ) -> np.ndarray:
     """sing the words: actual tts per word, stretched + repitched to fit.
 
@@ -85,6 +106,8 @@ def render_tts_vocal(
     pitch.map_register for the hawking mapping). each word's tts base
     pitch is measured, then repitched by target/base and wsola-stretched
     to the measured word span (minimum duration, capped at next word).
+    max_stretch optionally caps that stretch (see capped_target_dur);
+    None keeps the exact-span behavior.
     """
     from scipy.signal import butter, lfilter
 
@@ -114,7 +137,14 @@ def render_tts_vocal(
         target_hz = float(np.median(contour_f0[in_span])) if in_span.any() else 115.0
         span = word["end_s"] - word["start_s"]
         next_start = words[i + 1]["start_s"] if i + 1 < len(words) else end_s
-        target_dur = min(max(span, 0.13), max(next_start - word["start_s"], 0.08))
+        # cap the stretch: sung spans are often 2-3x the spoken word, and
+        # smearing tts across all of it wrecks diction and line spacing.
+        # onset stays on her timing; the tail becomes a gap, like speech.
+        natural_dur = len(audio) / tts_sr
+        target_dur = min(max(span, 0.13), natural_dur * 1.7,
+                         max(next_start - word["start_s"], 0.08))
+        target_dur = capped_target_dur(target_dur, len(audio) / tts_sr,
+                                       target_hz / base_hz, max_stretch)
         fitted = fit_word(audio, tts_sr, target_dur, target_hz / base_hz)
         if tts_sr != sr:
             fitted = resample(fitted.astype(np.float64), tts_sr / sr).astype(np.float32)

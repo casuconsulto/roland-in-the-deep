@@ -75,3 +75,16 @@
 - v4 tts vocal whisper overlap: **54.1%** (33/61 words), vs under 5% for
   every synth-voice variant. actual tts was the answer; the formant synth
   was a haunted detour.
+- v5 stretch-cap experiment (proactive, same night, before oz's v4 ear
+  verdict): sung spans are far longer than spoken words — median tts
+  word stretched 1.52x to fill its span, 23 of 61 past 2x, short
+  function words past 8x, which smears diction into the held note.
+  `render_tts_vocal(max_stretch=...)` caps the wsola stretch so a word
+  can end early inside its span; onset and pitch stay hers. whisper
+  base, same scorer, v4 re-measured first to confirm the baseline:
+  v4 exact-span 54.1% (seq 0.391), cap 1.5x 62.3% (0.593), cap 2x
+  54.1% (0.600), cap 2.5x 70.5% (0.699), cap 3x 68.9% (0.667),
+  cap 4x 70.5% (0.700). plateau from 2.5x up; cap25 mix rendered for
+  oz's ears as the a/b against v4. whisper is a proxy, not the gate —
+  if the capped version reads as spoken-over instead of sung, the
+  exact span wins regardless of score. tests 26/26.
