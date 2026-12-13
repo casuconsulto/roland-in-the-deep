@@ -53,3 +53,25 @@
 1. his ears on the render — dial position is an ear decision.
 2. creep as second song; the mashup test the typo was born from.
 3. only then: corpus scope, acquisition, billboard spine.
+
+## iteration after oz's ears (same night)
+
+- v1 verdict (oz): haunted, vocals unintelligible, mixed too low, pitched
+  too high. whisper base word overlap: 3.3%.
+- v2 formant fixes (cascade formants, consonants forward, backing ducked):
+  1.6%. octave-down formant: 0%. the hand-rolled formant voice is an
+  experiment, not the path.
+- spectral ghost (oz's fft avenue: band envelopes + pulse excitation;
+  griffin-lim magnitude resynth also built): 4.9%, and oz called it
+  awesome but hissy and inconsistent. v3 de-hissed it (envelope smoothing,
+  top-band rolloff, noise excitation cut, 6.5khz filter, word-span
+  envelope floor + gap bridging).
+- willow talk clarified by oz: a stephen-hawking-style voice, actual tts
+  generated then individual words stretched and repitched according to
+  timings and pitch. built exactly that: flite cmu_us_kal16 per word,
+  base pitch measured, repitched to the contour mapped into hawking
+  register (~115hz median, intervals compressed), wsola-stretched to the
+  measured span, consistent word level, de-hissed, no noise sources.
+- v4 tts vocal whisper overlap: **54.1%** (33/61 words), vs under 5% for
+  every synth-voice variant. actual tts was the answer; the formant synth
+  was a haunted detour.
