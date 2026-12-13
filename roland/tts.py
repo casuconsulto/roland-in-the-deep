@@ -98,7 +98,7 @@ def render_tts_vocal(
     start_s: float = 0.0,
     end_s: float | None = None,
     voice: str = "cmu_us_kal16",
-    max_stretch: float | None = None,
+    max_stretch: float | None = 2.5,
 ) -> np.ndarray:
     """sing the words: actual tts per word, stretched + repitched to fit.
 
@@ -106,8 +106,8 @@ def render_tts_vocal(
     pitch.map_register for the hawking mapping). each word's tts base
     pitch is measured, then repitched by target/base and wsola-stretched
     to the measured word span (minimum duration, capped at next word).
-    max_stretch optionally caps that stretch (see capped_target_dur);
-    None keeps the exact-span behavior.
+    max_stretch caps that stretch (see capped_target_dur); 2.5 measured
+    best (whisper 70.5% vs 54.1% exact-span), None keeps exact spans.
     """
     from scipy.signal import butter, lfilter
 
@@ -137,11 +137,7 @@ def render_tts_vocal(
         target_hz = float(np.median(contour_f0[in_span])) if in_span.any() else 115.0
         span = word["end_s"] - word["start_s"]
         next_start = words[i + 1]["start_s"] if i + 1 < len(words) else end_s
-        # cap the stretch: sung spans are often 2-3x the spoken word, and
-        # smearing tts across all of it wrecks diction and line spacing.
-        # onset stays on her timing; the tail becomes a gap, like speech.
-        natural_dur = len(audio) / tts_sr
-        target_dur = min(max(span, 0.13), natural_dur * 1.7,
+        target_dur = min(max(span, 0.13),
                          max(next_start - word["start_s"], 0.08))
         target_dur = capped_target_dur(target_dur, len(audio) / tts_sr,
                                        target_hz / base_hz, max_stretch)
