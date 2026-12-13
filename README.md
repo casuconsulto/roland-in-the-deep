@@ -15,8 +15,11 @@ born from a typo (rolling → roland, 2026-12-12), seeded 2026-12-13.
 sibling of audio ransom note: that one splices real voices at word level,
 this one re-performs whole songs with fake ones.
 
-status: spec v0, no implementation yet. smallest honest proof is one song
-end to end — rolling in the deep, obviously. see [SPEC.md](SPEC.md).
+status: spec v0 + one-song proof rendered 2026-12-13 (chorus window,
+haunted dial 0.85, tempo measured at exactly 105 bpm, fake voice tracking
+the original contour to a median 3 cents). see [SPEC.md](SPEC.md) and
+[PROOF.md](PROOF.md). run it with `python3 -m roland.proof` against a
+private corpus; renders and data stay gitignored.
 
 private-first: no hosted stems, no public lyric browser, data lives outside
 git. sophisticated and nuanced defacement of lyrics is, however, welcome,

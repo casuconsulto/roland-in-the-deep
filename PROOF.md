@@ -1,0 +1,55 @@
+# proof v0 — one song, end to end
+
+*2026-12-13, same night as the seed. oz said go; the haunting commenced.*
+
+## what ran
+
+`python3 -m roland.proof --start 60 --end 98 --dial 0.85`
+
+- source: the private audio ransom note corpus (adele, rolling in the
+  deep — stems already separated there, word timings already measured).
+  nothing copyrighted lives in this repo; the proof reads the corpus by
+  path and writes layers/renders into gitignored `data/` and `renders/`.
+- window: 60–98s, the chorus and its aftermath. 61 words.
+- pitch contour tracked off the vocal stem (autocorrelation, octave-fold
+  smoothing), haunted dial at 0.85 — mostly possession, a little robot.
+- skeleton transcribed off the instrumental stem: tempo measured at
+  exactly 105.0 bpm, bass root per beat, chord per bar from chroma + bass.
+  measured chorus progression: Cm Bb Ab Ab, twice. later bars drift
+  (C, G, Abm appear where the ear expects otherwise) — chroma template
+  matching is a v0 ear, documented as such.
+- patches chosen by the llm (recipe in `renders/recipe.json`): gm 6
+  harpsichord for the riff, gm 38 synth bass, gm 48 strings, gm 52 choir,
+  channel-10 stomp/clap.
+- vocal re-performed by the formant synth (`roland/formant.py`) on the
+  measured word timings and pitch contour.
+
+## measured, not vibes
+
+- contour: 2,860 voiced frames in window, median f0 381 hz,
+  5–95th percentile 248–536 hz. 3% of frames still sit above 700 hz
+  (residual octave errors or genuine belt harmonics — unresolved).
+- rendered vocal, re-tracked: median pitch error vs the original contour
+  3 cents; 76% of voiced frames within a semitone, 92% within 300 cents.
+  the fake voice is, measurably, singing her melody with her phrasing.
+- mix: 38.0s, rms 0.144, peak 0.92. vocal/backing/mix renders and
+  `skeleton.mid` in the gitignored folders; recipe json beside them.
+- tests: 16/16 (`python3 -m unittest discover -s tests`). one commit
+  message along the way claimed green at 15/16; the fix commit owns that.
+
+## known limits, honestly
+
+- intelligibility is willow-talk grade by design and by g2p crudeness.
+  recognizable melody + phrasing is the proof criterion; diction is not.
+- chord detection drifts outside the chorus; bass roots are per-beat
+  dominant pitch, not a bassline transcription.
+- arrangement (arpeggio pattern, stomp/clap, pads) is recipe, not
+  transcription. found-midi alignment remains the upgrade path.
+- no lyric gate, no corpus ingest, no ui yet. this is the one-song proof
+  the spec demanded before any of that.
+
+## next, when oz says
+
+1. his ears on the render — dial position is an ear decision.
+2. creep as second song; the mashup test the typo was born from.
+3. only then: corpus scope, acquisition, billboard spine.
