@@ -10,6 +10,8 @@ import {
   addSection, duplicateSection, renameSection, setSectionBars, addChainEntry, removeChainEntry,
   moveChainEntry, setChainRepeats, setChainEntrySection,
   encodeWav, projectDurationSeconds, WAV_TAIL_SECONDS,
+  classifyStepGesture, toggleStepGate, placeStepPitch, paintGateState,
+  chordNotes,
 } from './core.js';
 import { createDemoProject } from './demo.js';
 import { createVoice } from './voices.js';
@@ -94,6 +96,7 @@ const applyAllMixer = (instant = false) => REGISTRY.forEach((u) => applyMixer(u.
 
 function scheduleStep(globalStep, stepTime) {
   const { position, events } = eventsAt(project, globalStep);
+  for (const ev of events) ev.params = applyGrabOverrides(ev.unitId, ev.params);
   currentEntryIndex = position.entryIndex;
   const time = stepTime + swingDelay(position.stepInBar, project.swing, project.bpm);
   const stepDur = stepDuration(project.bpm);
@@ -109,7 +112,7 @@ function scheduleStep(globalStep, stepTime) {
     if (def.kind !== 'mono' || monoEventUnits.has(def.id)) continue;
     const { pattern, patternStep } = position.units[def.id];
     audioUnits[def.id].voice.applyStepParams(
-      resolvedParams(project, def.id, pattern, patternStep), time);
+      applyGrabOverrides(def.id, resolvedParams(project, def.id, pattern, patternStep)), time);
   }
   scheduled.push({ time, position });
   while (scheduled.length && scheduled[0].time < ctx.currentTime - 0.5) scheduled.shift();
@@ -166,6 +169,8 @@ async function play() {
   $('#playBtn').textContent = '■ stop';
   $('#playBtn').classList.add('playing');
   document.body.classList.add('playing');
+  motorTargetStep = -1; motorTargets = null;
+  kickMotor();
   requestAnimationFrame(drawPlayhead);
 }
 function stop() {
@@ -189,6 +194,7 @@ function stop() {
   document.body.classList.remove('playing');
   $('#position').textContent = 'stopped';
   clearPlayhead();
+  kickMotor(); // knobs ease back to their manual values
 }
 
 // ------------------------------------------------------------------ autosave
@@ -297,7 +303,7 @@ function renderChain() {
 // rotary control: drag vertically OR horizontally to turn, wheel
 // adjusts, shift = fine, double-click/tap resets to default. this is
 // the only continuous control on the faceplates — no native sliders.
-function makeRotary(el, { min, max, get, set, def, log = false, onTurn }) {
+function makeRotary(el, { min, max, get, set, def, log = false, onTurn, onGrab, onRelease }) {
   const toNorm = (v) => log
     ? (Math.log(v) - Math.log(min)) / (Math.log(max) - Math.log(min))
     : (v - min) / (max - min);
@@ -320,6 +326,7 @@ function makeRotary(el, { min, max, get, set, def, log = false, onTurn }) {
     }
     lastTap = now;
     lastX = e.clientX; lastY = e.clientY;
+    onGrab?.();
     el.setPointerCapture(e.pointerId);
     el.classList.add('turning');
     el.closest('.knob-wrap, .mini-knob-wrap')?.classList.add('turning');
@@ -331,6 +338,7 @@ function makeRotary(el, { min, max, get, set, def, log = false, onTurn }) {
     if (travel) apply(toNorm(get()) + travel / (e.shiftKey ? 900 : 170));
   });
   const release = () => {
+    if (lastX != null) onRelease?.();
     lastX = lastY = null;
     el.classList.remove('turning');
     el.closest('.knob-wrap, .mini-knob-wrap')?.classList.remove('turning');
@@ -350,10 +358,79 @@ function makeRotary(el, { min, max, get, set, def, log = false, onTurn }) {
     apply(toNorm(get()) + dir * (e.shiftKey ? 0.004 : 0.03));
   });
   paint();
+  paint.isGrabbed = () => lastX != null;
   return paint;
 }
 
 const buzz = () => { try { navigator.vibrate?.(2); } catch { /* no haptics, fine */ } };
+
+// ------------------------------------------------------- motorized knobs
+// oz, dec 13: "if you automate a parameter it should make the
+// corresponding knob moove". during playback every unit-param knob is
+// motorized: its pointer eases toward the same resolved automation
+// value the audio is using (resolvedParams at the sounding step —
+// single source of truth, no parallel math). grabbing a knob wins
+// over automation for as long as the hand is on it (audio included:
+// scheduleStep overrides grabbed params with the manual value); on
+// release the knob eases back to the automation target, no snap.
+// on stop, knobs settle back to their manual/base values.
+// mixer mini-knobs and transport swing/master have no automation
+// lanes in the data model, so there is nothing to motorize there.
+let motorKnobs = []; // rebuilt by renderAll: {unitId, paramId, range, entry}
+const grabbedParams = new Map(); // unitId -> Set(paramId) currently held
+function setGrabbed(unitId, paramId, held) {
+  if (!grabbedParams.has(unitId)) grabbedParams.set(unitId, new Set());
+  if (held) grabbedParams.get(unitId).add(paramId);
+  else grabbedParams.get(unitId).delete(paramId);
+}
+// user hand wins over automation in the audio path too, while held
+function applyGrabOverrides(unitId, params) {
+  const held = grabbedParams.get(unitId);
+  if (!held?.size) return params;
+  const out = { ...params };
+  for (const pid of held) out[pid] = project.units[unitId].params[pid];
+  return out;
+}
+let motorRaf = null, motorLastTs = 0, motorTargets = null, motorTargetStep = -1;
+function motorFrame(ts) {
+  motorRaf = null;
+  const dt = Math.min(0.1, Math.max(0.001, (ts - motorLastTs) / 1000 || 0.016));
+  motorLastTs = ts;
+  if (playing && ctx) {
+    const now = ctx.currentTime;
+    let current = null;
+    for (const sch of scheduled) if (sch.time <= now) current = sch;
+    if (current && current.position.globalStep !== motorTargetStep) {
+      motorTargetStep = current.position.globalStep;
+      motorTargets = {};
+      for (const def of REGISTRY) {
+        const { pattern, patternStep } = current.position.units[def.id];
+        motorTargets[def.id] = resolvedParams(project, def.id, pattern, patternStep);
+      }
+    }
+  }
+  let settling = false;
+  const ease = 1 - Math.exp(-dt * 14); // motor slew: fast, no snap
+  for (const mk of motorKnobs) {
+    if (mk.isGrabbed()) continue; // the hand is in charge
+    const target = playing
+      ? (motorTargets?.[mk.unitId]?.[mk.paramId] ?? mk.manual())
+      : mk.manual(); // stopped: settle at the base/manual value
+    const diff = target - mk.display;
+    if (Math.abs(diff) <= mk.range * 0.0005) {
+      if (mk.display !== target) { mk.display = target; mk.paintDisplay(); }
+      continue;
+    }
+    settling = true;
+    mk.display += diff * ease;
+    if (Math.abs(target - mk.display) <= mk.range * 0.0005) mk.display = target;
+    mk.paintDisplay();
+  }
+  if (playing || settling) motorRaf = requestAnimationFrame(motorFrame);
+}
+function kickMotor() {
+  if (motorRaf == null) { motorLastTs = performance.now(); motorRaf = requestAnimationFrame(motorFrame); }
+}
 
 function knob(unitId, p) {
   const wrap = document.createElement('div');
@@ -365,8 +442,16 @@ function knob(unitId, p) {
       title="drag to turn · shift fine · double-click resets"></div>
     <div class="klabel">${p.label}</div><div class="kval"></div>`;
   const el = $('.knob', wrap), val = $('.kval', wrap);
+  // display value: what the pointer shows. manual value lives in
+  // project params; automation motors the display during playback.
+  const entry = {
+    unitId, paramId: p.id, range: p.max - p.min,
+    display: project.units[unitId].params[p.id],
+    manual: () => project.units[unitId].params[p.id],
+    isGrabbed: () => false, paintDisplay: () => {},
+  };
   const paintVal = (showReadout = false) => {
-    const v = project.units[unitId].params[p.id];
+    const v = entry.display;
     val.textContent = fmt(v) + (p.unit ? ` ${p.unit}` : '');
     if (showReadout) {
       const readout = unitEls[unitId]?.readout;
@@ -376,6 +461,7 @@ function knob(unitId, p) {
   const set = (v) => {
     const clamped = clampParam(unitId, p.id, v);
     project.units[unitId].params[p.id] = clamped;
+    entry.display = clamped; // the hand is in charge while it turns
     if (recAuto && playing && ctx) {
       // write into the pattern actually playing, at the step sounding now
       const now = ctx.currentTime;
@@ -392,10 +478,24 @@ function knob(unitId, p) {
   };
   const paint = makeRotary(el, {
     min: p.min, max: p.max, log, def: p.default,
-    get: () => project.units[unitId].params[p.id], set,
+    get: () => entry.display, set,
+    onGrab: () => setGrabbed(unitId, p.id, true),
+    onRelease: () => { setGrabbed(unitId, p.id, false); kickMotor(); },
   });
+  entry.isGrabbed = paint.isGrabbed;
+  let lastPainted = null;
+  entry.paintDisplay = () => {
+    if (lastPainted != null &&
+        Math.abs(entry.display - lastPainted) <= entry.range * 0.0005) return;
+    lastPainted = entry.display;
+    paint(); paintVal();
+  };
+  motorKnobs.push(entry);
   paintVal();
-  wrap._paint = () => { paint(); paintVal(); };
+  wrap._paint = () => {
+    entry.display = entry.manual(); lastPainted = null;
+    paint(); paintVal();
+  };
   return wrap;
 }
 
@@ -471,57 +571,115 @@ function renderPatternBars() {
   }
 }
 
-function stepCell(unitId, pattern, index) {
+// audition a step while stopped (audio already unlocked): tap/drag
+// note entry you can hear. while playing the sequencer owns the voice,
+// so no audition — no double-triggering.
+function auditionStep(unitId, pattern, index) {
+  if (playing || !ctx || ctx.state !== 'running') return;
   const def = unitDef(unitId);
+  const st = pattern.steps[index];
+  if (!st.gate) return;
+  const params = resolvedParams(project, unitId, pattern, index);
+  const ev = def.kind === 'poly'
+    ? { unitId, kind: 'poly', notes: chordNotes(st), root: st.root, chord: st.chord,
+        accent: !!st.accent, gateSteps: 2, params }
+    : { unitId, kind: 'mono', note: st.note, accent: !!st.accent, slide: false,
+        gateSteps: 2, params };
+  audioUnits[unitId].voice.noteOn(ev, ctx.currentTime + 0.01, stepDuration(project.bpm));
+}
+
+// one-tap note entry (oz, dec 13: tap-then-tap-again is "super
+// annoying"). semantics for mono + chord steps:
+//   tap            -> toggle gate immediately, and select the step
+//   drag vertical  -> place-then-adjust pitch/root (gate stays on)
+//   drag sideways  -> paint gate state across steps (first cell toggles
+//                     itself, that state paints; from empty = notes on,
+//                     from gated = erase)
+// accent/slide/chord controls for the selected step live in the editor
+// strip — selection happens on the same tap that gates, so they are
+// always one tap away, never a prerequisite.
+function attachGateStep(cell, unitId, pattern, index, pitchField, defaultPitch, labelOf) {
+  const st = pattern.steps[index];
+  let startX = null, startY = null, startPitch = defaultPitch;
+  let mode = null; // null (undecided/tap) | 'pitch' | 'paint'
+  let lastAuditioned = null;
+  const paintCell = () => {
+    cell.classList.toggle('on', st.gate && !st.accent);
+    cell.classList.toggle('accent', st.gate && !!st.accent);
+    cell.classList.toggle('selected', selectedStep[unitId] === index);
+    cell.innerHTML = (st.gate ? labelOf(st) : '·') +
+      (st.slide && st.gate ? '<span class="slide-mark">~</span>' : '');
+  };
+  cell.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    startX = e.clientX; startY = e.clientY;
+    startPitch = st[pitchField] ?? defaultPitch;
+    mode = null; lastAuditioned = null;
+    cell.setPointerCapture(e.pointerId);
+  });
+  cell.addEventListener('pointermove', (e) => {
+    if (startX == null) return;
+    const dx = e.clientX - startX, dy = e.clientY - startY;
+    if (!mode) {
+      const g = classifyStepGesture(dx, dy);
+      if (g === 'tap') return;
+      mode = g;
+      selectedStep[unitId] = index;
+      if (mode === 'paint') {
+        paint = { kind: 'gate', unitId, gate: paintGateState(st.gate), visited: new Set() };
+        applyPaint(cell);
+        return;
+      }
+      buzz(); // pitch drag engaged: note is being placed
+    }
+    if (mode === 'pitch') {
+      const pitch = placeStepPitch(st, pitchField, startPitch, dy);
+      paintCell();
+      const readout = unitEls[unitId]?.readout;
+      if (readout) readout.textContent =
+        `step ${index + 1} ${labelOf(st)}`;
+      if (pitch !== lastAuditioned) { lastAuditioned = pitch; auditionStep(unitId, pattern, index); }
+      touch();
+    }
+    // paint mode: document pointermove paints cells under the pointer
+  });
+  const finish = (cancelled) => {
+    if (startX == null) return;
+    const wasMode = mode;
+    startX = startY = null; mode = null;
+    if (wasMode === 'paint') return; // document pointerup re-renders
+    if (!wasMode && !cancelled) {
+      // one tap: gate toggles NOW, selection rides along
+      toggleStepGate(st);
+      selectedStep[unitId] = index;
+      buzz();
+      if (st.gate) auditionStep(unitId, pattern, index);
+    }
+    renderUnitBody(unitId); touch();
+  };
+  cell.addEventListener('pointerup', () => finish(false));
+  cell.addEventListener('pointercancel', () => finish(true));
+  cell.onclick = (e) => { // keyboard activation only; pointer handled above
+    if (e.detail !== 0) return;
+    toggleStepGate(st);
+    selectedStep[unitId] = index;
+    renderUnitBody(unitId); touch();
+  };
+}
+
+function stepCell(unitId, pattern, index) {
   const btn = document.createElement('button');
   btn.className = 'step' + (index % 4 === 0 ? ' beat' : '');
   btn.dataset.step = index;
   btn.dataset.unit = unitId;
   btn.dataset.paint = 'gate';
-  if (def.kind === 'mono') {
-    const s = pattern.steps[index];
-    if (s.gate) btn.classList.add(s.accent ? 'accent' : 'on');
-    if (selectedStep[unitId] === index) btn.classList.add('selected');
-    btn.innerHTML = (s.gate ? noteName(s.note) : '·') +
-      (s.slide && s.gate ? '<span class="slide-mark">~</span>' : '');
-    let startY = null, startX = null, startNote = s.note, dragged = false;
-    btn.addEventListener('pointerdown', (e) => {
-      startY = e.clientY; startX = e.clientX;
-      startNote = pattern.steps[index].note ?? 45; dragged = false;
-      btn.setPointerCapture(e.pointerId);
-    });
-    btn.addEventListener('pointermove', (e) => {
-      if (startY == null) return;
-      // horizontal drag paints gates; vertical drag changes pitch
-      if (!dragged && Math.abs(e.clientX - startX) > 26 &&
-          Math.abs(e.clientX - startX) > Math.abs(e.clientY - startY)) {
-        dragged = true;
-        paint = { kind: 'gate', unitId, gate: true, visited: new Set() };
-        applyPaint(btn);
-        return;
-      }
-      if (paint) return;
-      const semis = Math.round((startY - e.clientY) / 9);
-      if (semis !== 0) {
-        dragged = true;
-        pattern.steps[index].note = Math.min(84, Math.max(24, startNote + semis));
-        pattern.steps[index].gate = true;
-        selectedStep[unitId] = index;
-        renderUnitBody(unitId); touch();
-      }
-    });
-    btn.addEventListener('pointerup', () => {
-      if (!dragged) {
-        if (selectedStep[unitId] === index) {
-          pattern.steps[index].gate = !pattern.steps[index].gate;
-          buzz();
-        }
-        selectedStep[unitId] = index;
-        renderUnitBody(unitId); touch();
-      }
-      startY = null;
-    });
-  }
+  btn.setAttribute('aria-label', `step ${index + 1}`);
+  const s = pattern.steps[index];
+  if (s.gate) btn.classList.add(s.accent ? 'accent' : 'on');
+  if (selectedStep[unitId] === index) btn.classList.add('selected');
+  btn.innerHTML = (s.gate ? noteName(s.note) : '·') +
+    (s.slide && s.gate ? '<span class="slide-mark">~</span>' : '');
+  attachGateStep(btn, unitId, pattern, index, 'note', 45, (st) => noteName(st.note));
   return btn;
 }
 
@@ -640,33 +798,10 @@ function renderUnitBody(unitId) {
         cell.dataset.unit = unitId;
         cell.dataset.step = index;
         cell.dataset.paint = 'gate';
-        let downX = null, downY = null, painted = false;
-        cell.addEventListener('pointerdown', (e) => {
-          downX = e.clientX; downY = e.clientY; painted = false;
-          cell.setPointerCapture(e.pointerId);
-        });
-        cell.addEventListener('pointermove', (e) => {
-          if (downX == null || painted) return;
-          if (Math.abs(e.clientX - downX) > 26) {
-            painted = true;
-            paint = { kind: 'gate', unitId, gate: true, visited: new Set() };
-            applyPaint(cell);
-          }
-        });
-        cell.addEventListener('pointerup', () => {
-          if (downX != null && !painted) {
-            if (selectedStep[unitId] === index) { st.gate = !st.gate; buzz(); }
-            selectedStep[unitId] = index;
-            renderUnitBody(unitId); touch();
-          }
-          downX = null;
-        });
-        cell.onclick = (e) => {
-          if (e.detail !== 0) return;
-          if (selectedStep[unitId] === index) st.gate = !st.gate;
-          selectedStep[unitId] = index;
-          renderUnitBody(unitId); touch();
-        };
+        cell.setAttribute('aria-label', `step ${index + 1}`);
+        // same one-tap semantics as mono: tap toggles gate + selects,
+        // drag ↕ moves the root, drag ↔ paints gates
+        attachGateStep(cell, unitId, pattern, index, 'root', 57, chordLabel);
         register(cell, index);
         steps.append(cell);
       }
@@ -677,6 +812,7 @@ function renderUnitBody(unitId) {
     const mk = (label, fn, on = false) => {
       const btn = document.createElement('button');
       btn.textContent = label; if (on) btn.className = 'on';
+      btn.setAttribute('aria-pressed', String(!!on));
       btn.onclick = () => { fn(); renderUnitBody(unitId); touch(); };
       els.editor.append(btn);
     };
@@ -697,7 +833,7 @@ function renderUnitBody(unitId) {
       st.lengthSteps = lens[(lens.indexOf(st.lengthSteps) + 1) % lens.length];
     });
     els.editor.insertAdjacentHTML('beforeend',
-      '<span class="hint">tap a step to select, tap again for gate</span>');
+      '<span class="hint">tap = chord on/off · drag ↕ root · drag ↔ paint</span>');
   } else {
     for (let b = 0; b < bars; b++) {
       const steps = document.createElement('div');
@@ -715,6 +851,7 @@ function renderUnitBody(unitId) {
     const mk = (label, fn, on = false) => {
       const btn = document.createElement('button');
       btn.textContent = label; if (on) btn.className = 'on';
+      btn.setAttribute('aria-pressed', String(!!on));
       btn.onclick = () => { fn(); renderUnitBody(unitId); touch(); };
       els.editor.append(btn);
     };
@@ -728,7 +865,7 @@ function renderUnitBody(unitId) {
     mk('oct −', () => { s.note = Math.max(24, (s.note ?? 45) - 12); });
     mk('oct +', () => { s.note = Math.min(84, (s.note ?? 45) + 12); });
     els.editor.insertAdjacentHTML('beforeend',
-      '<span class="hint">tap a step to select, tap again for gate, drag ↕ for pitch</span>');
+      '<span class="hint">tap = note on/off · drag ↕ pitch · drag ↔ paint</span>');
   }
   renderLane(unitId);
 }
@@ -907,6 +1044,7 @@ function renderAll() {
   masterKnob._paint();
   const rack = $('#rack');
   rack.innerHTML = '';
+  motorKnobs = []; grabbedParams.clear();
   for (const def of REGISTRY) rack.append(renderUnit(def));
   renderChain();
   renderChainEditor();
