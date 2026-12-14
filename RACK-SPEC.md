@@ -332,6 +332,10 @@ later slice, not slice 1).
    from live knob moves. success: the full founding rack plays the demo
    arrangement's section dynamics — verse void to chorus stack — with
    the vocal still muted.
+   slice order amended by oz 2026-12-13 ~17:59 cst: "do slice 4
+   first, then slice 3." export/polish/skeuomorphism before the cover;
+   the cover waits for a report/poke between them.
+
 3. **the cover, orchestrated.** private project file: sections mapped
    to the song form, patterns written against the representation's
    harmony/structure, vp-330 phrase lane fed by the generated voice,
@@ -471,3 +475,56 @@ both done; canonical switch on development, prod flip is oz's call.
   live through the driver; canonical serves development with the
   pill via the ssr router (x-served-from verified both modes).
   none of that is an ear check — oz's phone + laptop poke is owed.
+
+## fix pass + slice 4 build notes (2026-12-13, landed same day)
+
+oz poked slice 2 and reported two things; then ruled slice 4 before
+slice 3. in order:
+
+- **stop means silence.** root cause of the feedback-after-stop was
+  triple: the re-201's `allNotesOff` was a deliberate no-op ("tails
+  ring out"), the tanh saturation inside the feedback loop had
+  small-signal slope 1.6 so demo feedback 0.78 was loop gain 1.25 (a
+  self-sustaining limit cycle), and the 256-point waveshaper curve
+  injected a dc offset every pass (input 0 maps between two samples).
+  fixes: saturation slope normalized to 1, odd-length curves with an
+  exact zero center, feedback capped at 0.85, demo lanes tamed to
+  <=0.68, stop flushes the re-201 (input cut, delay/spring graph
+  rebuilt empty, params preserved, resume on play), master ramps down
+  ~60ms so lookahead notes land in silence. measured headless, both
+  widths: stack rms ~0.39 -> 0.00000 at +300ms after stop; restart
+  echo works at full level; blank project measures ~0.00006.
+- **blank/demo project actions.** "new empty project" (defaults,
+  empty patterns, zero sends, one section, simple chain — genuinely
+  blank, tested no active steps anywhere) and "restore demo" (the
+  shipped groove exactly, deterministic). both confirm before
+  overwriting a non-pristine autosave, with export-json named as the
+  escape hatch. canonical host resolved itself meanwhile: dns was
+  correct all along, vercel cert/domain verification lagged ~25
+  minutes, then canonical served 200 on the development switch.
+- **slice 4: wav export.** offline render of the full chain through
+  the same voices/events graph, 3s echo tail, 16-bit pcm stereo,
+  filename from project name, elapsed-time progress (suspend
+  checkpoints stall in some contexts; honesty over fake percent).
+  poly voices were restructured to shared per-chord filters after
+  profiling showed per-note filter banks made renders crawl
+  (vp-330 8s excerpt: 31s -> 5s headless).
+- **slice 4: skeuomorphic faceplates** (oz: "man i wish the things
+  were skeuomorphic"). era-evoking materials, css only, no logos or
+  trade dress: 808 silver with orange/red/yellow step groups, 909
+  grey with red glow, 303 small silver silkscreen, sh-101 grey/red,
+  d-50 black glass + green lcd (preset/section), vp-330 wood cheeks,
+  re-201 tolex + metal corners + reels that spin while playing
+  (prefers-reduced-motion respected), 606 silver sibling. screws,
+  knob shadows/pointers, led bloom. touch targets, contrast, and
+  step readability guarded at 390px; zero overflow both widths.
+- **slice 4: keyboard + chain editor + project name.** space
+  play/stop, [ ] section jump, l loop, r rec auto, 1-9 mute,
+  shift+1-9 solo (never while typing, never with modifiers).
+  sections/chain editor: add/remove/reorder chain entries, repeats,
+  rename sections, bars, add section — structural edits queue to the
+  next bar while playing. project rename in the transport; blank /
+  demo / json / wav actions grouped.
+- **proof level:** node tests and headless measurements in the build
+  report; screenshots eyeballed at both widths. ear/phone/laptop
+  verdict still oz's. slice 3 (the cover) is next and not started.
