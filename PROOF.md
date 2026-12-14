@@ -88,3 +88,38 @@
   oz's ears as the a/b against v4. whisper is a proxy, not the gate —
   if the capped version reads as spoken-over instead of sung, the
   exact span wins regardless of score. tests 26/26.
+
+## phrase-level tts + creep mashup (oz ruling dec 13 20:48)
+
+- oz ear verdict on the capped word-level chorus: "yesish", "it could
+  be better", and the sharp one: "the you could have had it all is
+  literally not even said in the thing". diagnosed: that line's words
+  are absent from the corpus whisper transcription in the 60-98s window
+  (a stray "all" at 59.94s, no could/had anywhere in the window). root
+  cause is the lyric layer — whisper text from the ransom ingest — not
+  the renderer. no renderer can sing words the representation doesn't
+  hold. spec'd fix stands: third-party lyrics + forced alignment
+  against the stem, feasibility gate on edits. not patched from memory.
+- phrase-level renderer built (`render_phrase_tts_vocal`): flite speaks
+  the whole phrase with its own prosody, wsola-stretched onto the
+  measured span (same 2.5x cap), repitched segment-wise with segments
+  following measured word proportions and target pitch from the contour
+  median per word span, joins crossfaded, hawking register, de-hissed.
+- adele chorus re-render (v6-phrase): whisper base overlap **82.0%**
+  (50/61, seq 0.817) vs word-level cap-2.5x 70.5% (seq 0.699). phrase
+  prosody was the missing diction. the missing line stays missing —
+  lyric layer, see above.
+- creep mashup test (`roland/mashup.py`): creep chorus cluster
+  (phrases 65.24-108.82s, 8 phrases, 44 words) as phrase-level tts
+  lead, creep contour in hawking register, over the adele chorus
+  skeleton backing (105bpm). time-mapping is proportional: the cluster
+  linearly mapped onto 63.46-98s (her first chorus onset to window
+  end), phrase/word/contour times alike. proportional over bar-snapping
+  because the songs don't share bar structure and phrase-internal
+  timing is the thing under test. key clash is the aesthetic.
+- creep vocal whisper base overlap **81.8%** (36/44, seq 0.867) —
+  diction survives the transplant; whether the nightmare reads as
+  music is oz's ears' call. scorer now takes an expected-representation
+  path so non-adele vocals can be measured.
+- tests 28/28. renders gitignored: v6-phrase-mix.mp3,
+  creep-mashup-mix.mp3 (+ vocal wavs, mashup-recipe.json).
