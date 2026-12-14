@@ -324,3 +324,53 @@ test('demo restore is deterministic and distinct from blank', async () => {
   assert.notEqual(serializeProject(createDemoProject()),
     serializeProject(createEmptyProject()));
 });
+
+// ------------------------------------------------------------- slice 4
+
+test('chain editing: add/move/remove/repeats/sections', async () => {
+  const { createEmptyProject, addSection, renameSection, setSectionBars,
+    addChainEntry, removeChainEntry, moveChainEntry, setChainRepeats,
+    setChainEntrySection } = await import('../js/core.js');
+  const p = createEmptyProject();
+  const sec = addSection(p, 'chorus');
+  assert.equal(sec.name, 'chorus');
+  assert.equal(renameSection(p, sec.id, 'big chorus'), true);
+  assert.equal(renameSection(p, sec.id, '   '), false);
+  assert.equal(setSectionBars(p, sec.id, 99), true);
+  assert.equal(p.sections[1].bars, 16);
+  assert.equal(addChainEntry(p, sec.id, 3), true);
+  assert.equal(addChainEntry(p, 'nope'), false);
+  assert.equal(p.chain.length, 2);
+  assert.equal(moveChainEntry(p, 1, -1), true);
+  assert.equal(p.chain[0].sectionId, sec.id);
+  assert.equal(moveChainEntry(p, 0, -1), false);
+  assert.equal(setChainRepeats(p, 0, 0), true);
+  assert.equal(p.chain[0].repeats, 1);
+  assert.equal(setChainEntrySection(p, 0, p.sections[0].id), true);
+  assert.equal(removeChainEntry(p, 1), true);
+  assert.equal(removeChainEntry(p, 0), false); // last entry stays
+  // edited project still resolves and round-trips
+  assert.ok(chainLayout(p).totalSteps > 0);
+  assert.deepEqual(deserializeProject(serializeProject(p)), p);
+});
+
+test('wav encoder: header, frames, clipping', async () => {
+  const { encodeWav, projectDurationSeconds } = await import('../js/core.js');
+  const frames = 4410;
+  const left = new Float32Array(frames).fill(0.5);
+  const right = new Float32Array(frames).fill(2); // clips to full scale
+  const wav = encodeWav({ sampleRate: 44100, channels: [left, right] });
+  const view = new DataView(wav.buffer);
+  const str = (o, n) => String.fromCharCode(...wav.slice(o, o + n));
+  assert.equal(str(0, 4), 'RIFF');
+  assert.equal(str(8, 4), 'WAVE');
+  assert.equal(view.getUint16(22, true), 2); // stereo
+  assert.equal(view.getUint32(24, true), 44100);
+  assert.equal(view.getUint32(40, true), frames * 2 * 2);
+  assert.equal(wav.length, 44 + frames * 4);
+  assert.equal(view.getInt16(44, true), Math.round(0.5 * 32767));
+  assert.equal(view.getInt16(46, true), 32767);
+  const demo = createDemoProject();
+  const dur = projectDurationSeconds(demo);
+  assert.ok(dur > 39 && dur < 40.5, `demo duration ${dur}`);
+});

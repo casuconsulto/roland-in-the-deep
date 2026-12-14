@@ -514,3 +514,95 @@ function normalizePattern(unitId, pat, index) {
 
 export const serializeProject = (project) => JSON.stringify(normalizeProject(project), null, 2);
 export const deserializeProject = (json) => normalizeProject(JSON.parse(json));
+
+// ------------------------------------------------------- chain editing
+// pure project mutations for the section/chain editor. each returns
+// true when it changed something; the ui decides when to apply them
+// (bar-quantized while playing).
+
+export function addSection(project, name) {
+  const n = project.sections.length + 1;
+  let id = `section-${n}`;
+  while (project.sections.some((s) => s.id === id)) id += 'x';
+  const section = {
+    id, name: String(name || `section ${n}`).slice(0, 40) || `section ${n}`,
+    bars: 2,
+    patterns: Object.fromEntries(REGISTRY.map((def) => [def.id, 0])),
+  };
+  project.sections.push(section);
+  return section;
+}
+export function renameSection(project, sectionId, name) {
+  const s = project.sections.find((x) => x.id === sectionId);
+  const clean = String(name || '').trim().slice(0, 40);
+  if (!s || !clean) return false;
+  s.name = clean;
+  return true;
+}
+export function setSectionBars(project, sectionId, bars) {
+  const s = project.sections.find((x) => x.id === sectionId);
+  if (!s) return false;
+  s.bars = Math.min(16, Math.max(1, Math.round(bars) || 1));
+  return true;
+}
+export function addChainEntry(project, sectionId, repeats = 1) {
+  if (!project.sections.some((s) => s.id === sectionId)) return false;
+  project.chain.push({ sectionId, repeats: Math.min(64, Math.max(1, Math.round(repeats) || 1)) });
+  return true;
+}
+export function removeChainEntry(project, index) {
+  if (project.chain.length <= 1 || index < 0 || index >= project.chain.length) return false;
+  project.chain.splice(index, 1);
+  return true;
+}
+export function moveChainEntry(project, index, dir) {
+  const j = index + dir;
+  if (index < 0 || index >= project.chain.length || j < 0 || j >= project.chain.length) return false;
+  [project.chain[index], project.chain[j]] = [project.chain[j], project.chain[index]];
+  return true;
+}
+export function setChainRepeats(project, index, repeats) {
+  if (!project.chain[index]) return false;
+  project.chain[index].repeats = Math.min(64, Math.max(1, Math.round(repeats) || 1));
+  return true;
+}
+export function setChainEntrySection(project, index, sectionId) {
+  if (!project.chain[index] || !project.sections.some((s) => s.id === sectionId)) return false;
+  project.chain[index].sectionId = sectionId;
+  return true;
+}
+
+// ------------------------------------------------------------ wav export
+
+export const WAV_TAIL_SECONDS = 3;
+export function projectDurationSeconds(project, tail = WAV_TAIL_SECONDS) {
+  return chainLayout(project).totalSteps * stepDuration(project.bpm) + tail;
+}
+
+// 16-bit pcm wav encoder. channels: array of Float32Array (1 or 2).
+// pure and headless-testable; the offline render feeds it real buffers.
+export function encodeWav({ sampleRate, channels }) {
+  const numCh = channels.length;
+  const frames = channels[0].length;
+  const bytes = 44 + frames * numCh * 2;
+  const out = new Uint8Array(bytes);
+  const view = new DataView(out.buffer);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, 'RIFF'); view.setUint32(4, bytes - 8, true); writeStr(8, 'WAVE');
+  writeStr(12, 'fmt '); view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // pcm
+  view.setUint16(22, numCh, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numCh * 2, true);
+  view.setUint16(32, numCh * 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data'); view.setUint32(40, frames * numCh * 2, true);
+  let off = 44;
+  for (let i = 0; i < frames; i++)
+    for (let c = 0; c < numCh; c++) {
+      const v = Math.max(-1, Math.min(1, channels[c][i]));
+      view.setInt16(off, Math.round(v * 32767), true);
+      off += 2;
+    }
+  return out;
+}
