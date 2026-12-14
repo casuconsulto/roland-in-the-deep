@@ -374,3 +374,22 @@ test('wav encoder: header, frames, clipping', async () => {
   const dur = projectDurationSeconds(demo);
   assert.ok(dur > 39 && dur < 40.5, `demo duration ${dur}`);
 });
+
+test('duplicate section: copies bars + assignments, independent after', async () => {
+  const { createEmptyProject, addSection, duplicateSection, addChainEntry } =
+    await import('../js/core.js');
+  const p = createEmptyProject();
+  const a = addSection(p, 'verse');
+  a.bars = 4; a.patterns.tr808 = 0;
+  const dup = duplicateSection(p, a.id);
+  assert.ok(dup);
+  assert.equal(dup.name, 'verse copy');
+  assert.equal(dup.bars, 4);
+  assert.deepEqual(dup.patterns, a.patterns);
+  dup.patterns.tr808 = 99; dup.bars = 1;
+  assert.equal(a.patterns.tr808, 0);
+  assert.equal(a.bars, 4);
+  assert.equal(duplicateSection(p, 'nope'), null);
+  assert.ok(addChainEntry(p, dup.id));
+  assert.equal(p.chain[p.chain.length - 1].sectionId, dup.id);
+});

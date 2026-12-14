@@ -532,6 +532,23 @@ export function addSection(project, name) {
   project.sections.push(section);
   return section;
 }
+export function duplicateSection(project, sectionId) {
+  const src = project.sections.find((x) => x.id === sectionId);
+  if (!src) return null;
+  const n = project.sections.length + 1;
+  let id = `section-${n}`;
+  while (project.sections.some((s) => s.id === id)) id += 'x';
+  let name = `${src.name} copy`.slice(0, 40);
+  let k = 2;
+  while (project.sections.some((s) => s.name === name))
+    name = `${src.name} copy ${k++}`.slice(0, 40);
+  const section = {
+    id, name, bars: src.bars,
+    patterns: { ...src.patterns }, // same pattern assignments, own section
+  };
+  project.sections.push(section);
+  return section;
+}
 export function renameSection(project, sectionId, name) {
   const s = project.sections.find((x) => x.id === sectionId);
   const clean = String(name || '').trim().slice(0, 40);
