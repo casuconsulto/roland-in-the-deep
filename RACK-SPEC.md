@@ -565,3 +565,57 @@ discoverability failure and interaction-model failure, not user failure.
   700, paint-drag and autosave reload verified, screenshots eyeballed.
   whether it now *feels* like synthesizers is oz's hands to judge.
   slice 3 (the cover) still next, still not started.
+
+## one-tap + motorized knobs + perf build notes (2026-12-13, oz feedback)
+
+oz, same evening, three reports: "tapping then tapping again to add a
+note on the 303 is super annoying ngl", "if you automate a parameter
+it should make the corresponding knob moove" [sic], "the interface
+does feel ever so slightly sluggish ngl".
+
+- **one-tap note entry**: the tap-to-select / tap-again-for-gate state
+  machine is gone everywhere. mono (tb-303 ×2, sh-101) and chord
+  (d-50, vp-330) steps share semantics: single tap toggles the gate
+  immediately and selects the step; vertical drag place-then-adjusts
+  pitch/root (semitone steps, faceplate readout, audition while
+  stopped with audio unlocked, never double-triggering while playing);
+  sideways drag paints the first cell's toggled gate state across
+  steps (from empty = notes on, from gated = erase). dominant-axis
+  lock, 8px tap slop, drag never toggles on release. accent/slide
+  stay in the editor strip — selection rides the same tap, so they
+  are one tap away, never a prerequisite. long-press-accent was
+  considered and skipped: discoverability beats cleverness. pure
+  gesture logic in core (`classifyStepGesture`, `pitchFromDrag`,
+  `toggleStepGate`, `placeStepPitch`, `paintGateState`), tested.
+- **motorized knobs**: during playback every unit-param knob's
+  pointer eases toward the same resolved automation value the audio
+  uses (`resolvedParams` at the sounding step — single source of
+  truth). grabbing a knob wins over automation, audio included,
+  until release; then it eases back to the automation target (no
+  snap). rec-auto armed: drag writes breakpoints as before. not
+  armed: manual value changes, automation resumes control on
+  release/next step. stop settles every knob at its manual/base
+  value. mixer mini-knobs and transport swing/master have no
+  automation lanes in the data model, so nothing to motorize there.
+  verified headless both widths: tb-303 cutoff knob rotation delta
+  111.2° across the demo stack sweep, settling exactly at the
+  manual 700hz / −7.8° after stop.
+- **perf pass, profiled first**: synchronous handler costs were the
+  honest metric (vm load confounded frame times). before: step tap
+  3.4/6.7ms (1440/390, full unit-body rebuild per tap), paint move
+  1.9ms (elementFromPoint per move), section chip 10.7ms @390 (all
+  9 pattern bars + chain strip rebuilt). fixes: tap/drag repaint one
+  cell + editor strip only; paint hit-tests cached rects; pattern
+  bars and chain strip class-toggle fast paths; playhead caches
+  elements, skips offscreen units (intersectionobserver, reels pause
+  offscreen); content-visibility on unit cards; sticky transport
+  loses backdrop-filter; transform-only step transitions; outline
+  instead of filter for playhead/hover; knob text writes only on
+  change; motor updates epsilon-skip dom writes. after: tap
+  0.2–0.8ms, paint 0.01–0.07ms, chip 0.9–2.2ms. hardware feel kept;
+  the expensive effects got cheaper, not deleted.
+- **proof level**: node tests 35/35; headless 390+1440 zero
+  overflow/console errors; single tap on empty 303 step gates on
+  (a1), tap again off, vertical drag +45px places d2 (+5 semitones,
+  gate held), sideways paint gates 3 steps, d-50 one-tap chord on.
+  oz's hands remain the feel verdict.
