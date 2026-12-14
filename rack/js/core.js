@@ -431,6 +431,10 @@ export function chainLayout(project) {
 // pure resolution: global step -> where we are and what each unit plays.
 // pattern phase runs across repeats (stepInEntry), so a 64-step line over
 // a 2-bar section cycles through repeats instead of truncating.
+export function chainEnded(project, globalStep) {
+  return !!project.playOnce && globalStep >= chainLayout(project).totalSteps;
+}
+
 export function resolvePosition(project, globalStep) {
   const { entries, totalSteps } = chainLayout(project);
   const pos = ((globalStep % totalSteps) + totalSteps) % totalSteps;
@@ -565,6 +569,10 @@ export function normalizeProject(raw) {
     bpm: Math.min(240, Math.max(40, Number(raw.bpm) || 120)),
     swing: Math.min(0.75, Math.max(0, Number(raw.swing) || 0)),
     master: Math.min(1, Math.max(0, raw.master ?? 0.8)),
+    // playOnce: chain is a song form with a hard ending, not a loop.
+    // scheduler stops (after tail decay) at chain end; export already
+    // renders exactly one pass. default false = groove loops forever.
+    playOnce: !!raw.playOnce,
     units: {}, sections: [], chain: [], phrases: [],
   };
   project.phrases = (Array.isArray(raw.phrases) ? raw.phrases : [])

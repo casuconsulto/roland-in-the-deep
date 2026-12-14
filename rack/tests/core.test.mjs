@@ -1,7 +1,7 @@
 // node --test rack/tests/  (from repo root)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { chainEnded,
   REGISTRY, validateRegistry, eligibilityErrors, isEligible,
   paramSchemaErrors, clampParam, makePattern, resizePattern,
   automationValueAt, chainLayout, resolvePosition, eventsAt, isAudible,
@@ -478,4 +478,21 @@ test('phrase lane: normalize, triggers, haunted map (synthetic only)', () => {
   // no phrases in demo/empty by default
   assert.deepEqual(createDemoProject().phrases, []);
   assert.deepEqual(createEmptyProject().phrases, []);
+});
+
+test('playOnce: chain has a hard ending, grooves loop by default', () => {
+  const demo = createDemoProject();
+  assert.equal(demo.playOnce, false);
+  const total = chainLayout(demo).totalSteps;
+  assert.equal(chainEnded(demo, total + 100), false); // loops forever
+  const raw = JSON.parse(serializeProject(demo));
+  raw.playOnce = true;
+  const song = normalizeProject(raw);
+  assert.equal(song.playOnce, true);
+  assert.equal(chainEnded(song, total - 1), false);
+  assert.equal(chainEnded(song, total), true);
+  // roundtrip preserves it; absent in old projects defaults false
+  assert.equal(deserializeProject(serializeProject(song)).playOnce, true);
+  delete raw.playOnce;
+  assert.equal(normalizeProject(raw).playOnce, false);
 });

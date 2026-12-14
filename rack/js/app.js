@@ -4,7 +4,7 @@
 
 import {
   REGISTRY, unitDef, paramDef, clampParam, makePattern, resizePattern,
-  PATTERN_LENGTHS, STEPS_PER_BAR, chainLayout, resolvePosition, eventsAt,
+  PATTERN_LENGTHS, STEPS_PER_BAR, chainLayout, chainEnded, resolvePosition, eventsAt,
   isAudible, stepDuration, swingDelay, serializeProject, deserializeProject,
   resolvedParams, recordAutomation, CHORD_TYPES, createEmptyProject,
   addSection, duplicateSection, renameSection, setSectionBars, addChainEntry, removeChainEntry,
@@ -219,8 +219,17 @@ function applyBarQuantized() {
   renderPatternBars();
 }
 
+let endTimer = null;
 function tick() {
   while (nextStepTime < ctx.currentTime + 0.12) {
+    if (chainEnded(project, nextGlobalStep) && !loopSection) {
+      // hard ending: last step already scheduled; let tails decay,
+      // then stop cleanly instead of wrapping to the top of the chain.
+      clearInterval(timer);
+      const waitMs = Math.max(0, (nextStepTime - ctx.currentTime + 2.5) * 1000);
+      endTimer = setTimeout(() => { if (playing) stop(); }, waitMs);
+      return;
+    }
     const pos = resolvePosition(project, nextGlobalStep);
     if (pos.stepInBar === 0 &&
         (pendingJumpEntry != null || pendingAssignments.length || pendingEdits.length))
@@ -265,6 +274,7 @@ function stop() {
   // so already-scheduled lookahead notes land in silence.
   playing = false;
   clearInterval(timer);
+  clearTimeout(endTimer); endTimer = null;
   stopPhrases();
   pendingJumpEntry = null;
   pendingAssignments = [];
