@@ -619,3 +619,46 @@ does feel ever so slightly sluggish ngl".
   (a1), tap again off, vertical drag +45px places d2 (+5 semitones,
   gate held), sideways paint gates 3 steps, d-50 one-tap chord on.
   oz's hands remain the feel verdict.
+
+## slice 3 build notes (2026-12-13, oz: "do the roland in the deep thing")
+
+the cover is orchestrated in the rack. privacy posture held exactly:
+the cover project file, its embedded generated-voice phrase audio,
+and the offline render live only in gitignored local directories —
+never committed, never deployed, never in the public bundle. what
+shipped publicly is the phrase-lane machinery, tested with synthetic
+fixtures only.
+
+- **phrase lane (public machinery)**: a phrase is locally-loaded
+  generated-voice audio embedded base64 in the project file, so a
+  private project is one file oz loads locally. a section triggers
+  one phrase at a step offset (offset into the phrase audio, so a
+  long vocal line can be sliced across sections) through the vp-330
+  strip — mixer and re-201 send apply. per-section haunted dial:
+  dry level falls, formant-bandpassed ghost + ensemble chorus +
+  extra echo throw rise; timing never moves (no playback-rate
+  tricks, words stay on the grid). modulator is the generated voice
+  only, never the original vocal stem. scheduler and offline wav
+  export share one `playPhrase`; stop kills active phrases
+  (stop=silence holds). vp-330 faceplate panel cycles the edit
+  section's phrase, haunted/gain steppers, load-phrase-audio.
+- **the arrangement (tacitus's choices, oz's ears to judge)**: the
+  representation covers 16 bars at the measured 105.0bpm, harmony
+  from its skeleton bars (quality noise smoothed), so the cover is
+  four 4-bar sections: void (808 stomp/clap in space, 303a ticking
+  muted, vp-330 choir, voice haunted 85%), verse (606 hats creep,
+  sh-101 needle sparse, d-50 pad enters, haunted 70%), lift (909
+  pulse arrives, 303b starts answering, haunted 55%), stack
+  (everything, both 303s arguing, d-50 bloom, re-201 throws,
+  haunted 35% — intelligibility rises as the rack fills). automation
+  lanes open the 303/sh-101/d-50 filters across sections so the
+  knobs visibly perform it (motorized knobs, same evening). known
+  limits: chain loops (no hard-stop ending yet), representation
+  window is the verse stretch only — no chorus in the source data,
+  so no chorus in the rack version until the representation grows.
+- **proof level**: node tests 36/36 (phrase normalize/triggers/
+  haunted map, synthetic only); headless 390+1440 synthetic phrase
+  import → play → phrase triggered → stop, zero console errors/
+  overflow; private cover imports and plays locally with the phrase
+  triggering in void. whether it is funnier/more haunted than the
+  proof render is oz's ear, by design.
