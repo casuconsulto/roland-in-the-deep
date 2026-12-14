@@ -393,3 +393,54 @@ test('duplicate section: copies bars + assignments, independent after', async ()
   assert.ok(addChainEntry(p, dup.id));
   assert.equal(p.chain[p.chain.length - 1].sectionId, dup.id);
 });
+
+// ------------------------------------------- one-tap note entry (oz dec 13)
+
+test('step gesture: tap inside slop, dominant axis locks drag mode', async () => {
+  const { classifyStepGesture, STEP_TAP_SLOP_PX } = await import('../js/core.js');
+  assert.equal(classifyStepGesture(0, 0), 'tap');
+  assert.equal(classifyStepGesture(STEP_TAP_SLOP_PX - 1, -(STEP_TAP_SLOP_PX - 1)), 'tap');
+  assert.equal(classifyStepGesture(30, 4), 'paint');   // horizontal paints gates
+  assert.equal(classifyStepGesture(-30, -4), 'paint');
+  assert.equal(classifyStepGesture(4, -30), 'pitch');  // vertical scrubs pitch
+  assert.equal(classifyStepGesture(-4, 30), 'pitch');
+  assert.equal(classifyStepGesture(20, 20), 'pitch');  // diagonal tie -> pitch
+  assert.equal(classifyStepGesture(STEP_TAP_SLOP_PX, 0), 'paint'); // at slop = drag
+});
+
+test('pitch from drag: semitone steps, up is up, clamped to rack range', async () => {
+  const { pitchFromDrag, STEP_PX_PER_SEMITONE } = await import('../js/core.js');
+  assert.equal(pitchFromDrag(45, 0), 45);
+  assert.equal(pitchFromDrag(45, -STEP_PX_PER_SEMITONE), 46);
+  assert.equal(pitchFromDrag(45, STEP_PX_PER_SEMITONE * 3), 42);
+  assert.equal(pitchFromDrag(45, -STEP_PX_PER_SEMITONE * 12), 57); // octave up
+  assert.equal(pitchFromDrag(45, -4), 45); // sub-semitone drag holds pitch
+  assert.equal(pitchFromDrag(80, -STEP_PX_PER_SEMITONE * 30), 84); // clamp high
+  assert.equal(pitchFromDrag(30, STEP_PX_PER_SEMITONE * 30), 24);  // clamp low
+});
+
+test('one tap toggles gate; drag places then adjusts, never ungates', async () => {
+  const { toggleStepGate, placeStepPitch, paintGateState, STEP_PX_PER_SEMITONE } =
+    await import('../js/core.js');
+  const mono = { note: 45, gate: false, accent: false, slide: false };
+  assert.equal(toggleStepGate(mono), true);  // single tap: note on
+  assert.equal(toggleStepGate(mono), false); // single tap again: note off
+  // drag from empty: note placed, pitch follows the drag
+  assert.equal(placeStepPitch(mono, 'note', 45, -STEP_PX_PER_SEMITONE * 5), 50);
+  assert.equal(mono.gate, true);
+  assert.equal(mono.note, 50);
+  // dragging back past the start keeps the gate on (no release toggle)
+  placeStepPitch(mono, 'note', 45, STEP_PX_PER_SEMITONE * 2);
+  assert.equal(mono.gate, true);
+  assert.equal(mono.note, 43);
+  // chord steps share the semantics on the root field
+  const chord = { root: 57, chord: 'min7', gate: false, accent: false, lengthSteps: 4 };
+  toggleStepGate(chord);
+  assert.equal(chord.gate, true);
+  placeStepPitch(chord, 'root', 57, STEP_PX_PER_SEMITONE * 12);
+  assert.equal(chord.root, 45);
+  assert.equal(chord.gate, true);
+  // paint state: first cell toggles itself, that state paints across
+  assert.equal(paintGateState(false), true);  // from empty: paint notes on
+  assert.equal(paintGateState(true), false);  // from gated: erase
+});

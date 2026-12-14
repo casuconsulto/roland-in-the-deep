@@ -227,6 +227,57 @@ export const CHORD_TYPES = {
 export const chordNotes = (step) =>
   (CHORD_TYPES[step.chord] || CHORD_TYPES.min7).map((o) => step.root + o);
 
+// ------------------------------------------------- step gesture semantics
+// hardware-first note entry (oz, dec 13: "tapping then tapping again to
+// add a note on the 303 is super annoying"). one tap toggles the gate
+// and selects; vertical drag scrubs pitch (placing the note first if
+// the step was empty); horizontal drag paints gate state across steps.
+// pure logic here so the gesture rules are testable without a browser.
+
+export const STEP_TAP_SLOP_PX = 8;      // movement under this is a tap
+export const STEP_PX_PER_SEMITONE = 9;  // vertical drag pitch resolution
+export const STEP_NOTE_MIN = 24;
+export const STEP_NOTE_MAX = 84;
+
+// classify a pointer displacement from pointerdown. returns 'tap'
+// inside the slop radius, else locks to the dominant axis: 'paint'
+// (horizontal) or 'pitch' (vertical). ties go to pitch — a diagonal
+// drag on a note step is almost always someone reaching for pitch.
+export function classifyStepGesture(dx, dy, slop = STEP_TAP_SLOP_PX) {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (Math.max(ax, ay) < slop) return 'tap';
+  return ax > ay ? 'paint' : 'pitch';
+}
+
+// pitch after dragging dy pixels from the note at pointerdown
+// (drag up = pitch up), semitone-quantized and clamped to the rack range.
+export function pitchFromDrag(startNote, dy, pxPerSemitone = STEP_PX_PER_SEMITONE) {
+  const semis = Math.round(-dy / pxPerSemitone);
+  return Math.min(STEP_NOTE_MAX, Math.max(STEP_NOTE_MIN, startNote + semis));
+}
+
+// one tap on a gate step (mono or chord): toggle the gate, nothing else.
+// selection is the ui's business and happens on the same tap.
+export function toggleStepGate(step) {
+  step.gate = !step.gate;
+  return step.gate;
+}
+
+// vertical drag: place-then-adjust. dragging on an empty step puts the
+// note in, then the same drag sets its pitch; dragging on a gated step
+// just moves the pitch. the gate never toggles off mid-drag.
+export function placeStepPitch(step, pitchField, startPitch, dy) {
+  step[pitchField] = pitchFromDrag(startPitch, dy);
+  step.gate = true;
+  return step[pitchField];
+}
+
+// horizontal paint: the first cell decides the painted gate state by
+// toggling itself (like drum paint cycling then painting that state),
+// so dragging from an empty step paints notes on, dragging from a
+// gated step erases.
+export const paintGateState = (initialGate) => !initialGate;
+
 export function makePattern(unitId, name, length = 16) {
   const def = unitDef(unitId);
   const steps = def.kind === 'drum'
