@@ -49,7 +49,8 @@ def main() -> None:
     segments, _ = model.transcribe(audio, language="en", beam_size=5)
     heard = normalize(" ".join(s.text for s in segments))
 
-    rep = json.loads((ROOT / "data" / "representation.json").read_text())
+    rep_path = sys.argv[3] if len(sys.argv) > 3 else "data/representation.json"
+    rep = json.loads((ROOT / rep_path).read_text())
     expected = normalize(" ".join(w["text"] for w in rep["words"]))
 
     overlap = sum((Counter(heard) & Counter(expected)).values())
