@@ -31,7 +31,7 @@
   }
   #transport h1 { font-size: 16px; margin: 0; letter-spacing: .04em; }
   #transport h1 small { color: var(--muted); font-weight: 400; }
-  .tgroup { display: flex; align-items: center; gap: 6px; }
+  .tgroup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tgroup label { color: var(--muted); font-size: 12px; }
   #playBtn { font-size: 16px; padding: 8px 18px; }
   #playBtn.playing { background: #e0342b; border-color: #e0342b; color: #fff; }
@@ -126,6 +126,117 @@
 
   footer { max-width: 980px; margin: 0 auto; padding: 0 12px calc(30px + env(safe-area-inset-bottom)); color: var(--muted); font-size: 12px; line-height: 1.6; }
 
+
+  /* ------------------------------------------------ skeuomorphic pass
+     era-evoking materials, css gradients/shadows only, no image assets,
+     no logos/trade dress. guardrails: touch targets, contrast, and
+     step-state readability outrank realism. */
+  #projectName { background:#2c2b33; border:1px solid var(--line); border-radius:6px;
+    padding:6px 8px; min-width:150px; text-transform:lowercase; }
+  #chainDetails { flex-basis:100%; }
+  #chainDetails summary { cursor:pointer; color:var(--muted); font-size:12px; padding:4px 0; }
+  .editor-row { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:6px 0; font-size:12px; }
+  .editor-row .elabel { color:var(--muted); min-width:56px; }
+  .chain-entry { display:inline-flex; gap:4px; align-items:center; background:#2c2b33;
+    border:1px solid var(--line); border-radius:6px; padding:3px 6px; }
+  .chain-entry input[type=number] { width:52px; }
+  .chain-entry input[type=text] { background:#222127; border:1px solid var(--line);
+    border-radius:5px; padding:4px 6px; width:110px; text-transform:lowercase; }
+  .chain-entry select { background:#222127; border:1px solid var(--line); border-radius:5px; padding:4px; }
+  .chain-entry button { padding:3px 7px; }
+
+  .unit { position:relative; border-radius:8px;
+    box-shadow:0 6px 22px #00000080, inset 0 1px 0 #ffffff55, inset 0 -2px 4px #00000055;
+    background:
+      radial-gradient(circle at 14px 14px, #00000066 0 3px, #ffffff88 3px 4px, transparent 5px),
+      radial-gradient(circle at calc(100% - 14px) 14px, #00000066 0 3px, #ffffff88 3px 4px, transparent 5px),
+      radial-gradient(circle at 14px calc(100% - 14px), #00000066 0 3px, #ffffff88 3px 4px, transparent 5px),
+      radial-gradient(circle at calc(100% - 14px) calc(100% - 14px), #00000066 0 3px, #ffffff88 3px 4px, transparent 5px),
+      linear-gradient(180deg, #ffffff2a, transparent 18%, transparent 82%, #00000038),
+      var(--u-bg);
+  }
+  .unit-head h2 { letter-spacing:.14em; text-shadow:0 1px 0 #ffffff66, 0 -1px 1px #00000088; }
+  .unit .tagline { font-style:italic; }
+  .led { box-shadow:inset 0 1px 2px #000000aa; border:1px solid #00000066; }
+  .led.lit { box-shadow:0 0 10px 2px var(--u-led), inset 0 0 3px #ffffffcc; }
+  .knob {
+    background:
+      radial-gradient(circle at 50% 42%, #ffffff40, transparent 55%),
+      repeating-conic-gradient(from 0deg, #00000026 0 6deg, transparent 6deg 12deg),
+      radial-gradient(circle at 50% 50%, var(--u-panel) 58%, #00000055 100%);
+    box-shadow:0 3px 7px #00000088, inset 0 2px 3px #ffffff66, inset 0 -3px 5px #00000077;
+  }
+  .knob::after { width:4px; border-radius:2px; box-shadow:0 0 2px #00000088; }
+  .step { box-shadow:inset 0 2px 3px #00000066, inset 0 -1px 1px #ffffff33; border-radius:4px; }
+  .step.on, .step.accent { box-shadow:0 0 7px #00000055, inset 0 1px 2px #ffffff88, inset 0 -2px 3px #00000066; }
+  .mixer button, .pattern-bar button, .step-editor button, .automation button {
+    box-shadow:0 2px 4px #00000055, inset 0 1px 0 #ffffff44; }
+  .mixer button:active, .pattern-bar button:active, .step:active { transform:translateY(1px); }
+
+  /* tr-808: silver, colored step buttons in groups of four */
+  .unit-tr808 { --u-bg:#c8c4bb !important; --u-panel:#a9a49a !important; --u-ink:#26221c !important; --u-accent:#d96c2c !important; }
+  .unit-tr808 .step.on { background:#e8e2d4; color:#26221c; }
+  .unit-tr808 .steps .step:nth-child(-n+4).on { background:#e07840; color:#fff; }
+  .unit-tr808 .steps .step:nth-child(n+5):nth-child(-n+8).on { background:#d8402e; color:#fff; }
+  .unit-tr808 .steps .step:nth-child(n+9):nth-child(-n+12).on { background:#e8b93a; color:#26221c; }
+  .unit-tr808 .step.accent { background:#fff6e0; color:#26221c; outline:2px solid #d8402e; outline-offset:-2px; }
+  /* tr-909: grey, red glow */
+  .unit-tr909 { --u-bg:#8f939c !important; --u-panel:#6f737c !important; --u-ink:#1e2126 !important; --u-accent:#3a3f47 !important; --u-led:#ff3b2e !important; }
+  .unit-tr909 .step.on { background:#e8e8ea; color:#1e2126; }
+  .unit-tr909 .step.accent { background:#ff3b2e; color:#fff; box-shadow:0 0 10px #ff3b2e99; }
+  /* tb-303: small silver, silkscreen */
+  .unit-tb303a, .unit-tb303b { --u-bg:#cfd2d6 !important; --u-panel:#b7bbc0 !important; }
+  .unit-tb303a .klabel, .unit-tb303b .klabel { text-transform:uppercase; letter-spacing:.08em; font-size:10px; }
+  .unit-tb303a .knob, .unit-tb303b .knob { width:42px; height:42px; }
+  .unit-tb303a .knob::after, .unit-tb303b .knob::after { transform-origin:50% 17px; }
+  /* sh-101: grey/red */
+  .unit-sh101 { --u-bg:#d5d2c9 !important; --u-panel:#bab6aa !important; --u-accent:#b03a2e !important; }
+  .unit-sh101 .unit-head { border-bottom:3px solid #b03a2e; padding-bottom:6px; }
+  /* tr-606: silver sibling */
+  .unit-tr606 { --u-bg:#c2beb2 !important; --u-panel:#a29d8f !important; --u-ink:#26241e !important; --u-accent:#8a6d2f !important; }
+  /* d-50: black glass, membrane buttons, green lcd */
+  .unit-d50 { --u-bg:#14161a !important; --u-panel:#1f232a !important; border-color:#000;
+    background:linear-gradient(115deg,#ffffff14,transparent 40%),linear-gradient(180deg,#262b33,#101216); }
+  .unit-d50 .pattern-bar button, .unit-d50 .step-editor button, .unit-d50 .mixer button {
+    border-radius:3px; box-shadow:inset 0 1px 0 #ffffff22; }
+  .lcd { font-family:ui-monospace,monospace; background:#0a1a0c; color:#5dff7a;
+    border:2px inset #000; border-radius:3px; padding:3px 10px; font-size:12px;
+    letter-spacing:.06em; text-shadow:0 0 6px #5dff7a88; min-width:170px; text-align:center; }
+  /* vp-330: wood cheeks */
+  .unit-vp330 { border-left:18px solid #6d4a2a; border-right:18px solid #6d4a2a;
+    background:
+      repeating-linear-gradient(93deg,#7a5636 0 6px,#6d4a2a 6px 12px,#7f5c39 12px 18px) left/18px 100% no-repeat,
+      repeating-linear-gradient(87deg,#7a5636 0 6px,#6d4a2a 6px 12px,#7f5c39 12px 18px) right/18px 100% no-repeat,
+      linear-gradient(180deg,#ffffff22,transparent 20%,transparent 85%,#00000040), var(--u-bg); }
+  /* re-201: tolex, metal corners, spinning reels */
+  .unit-re201 { --u-bg:#33302c !important;
+    background:
+      radial-gradient(circle at 0 0, #b9bcc2 0 16px, transparent 17px),
+      radial-gradient(circle at 100% 0, #b9bcc2 0 16px, transparent 17px),
+      radial-gradient(circle at 0 100%, #b9bcc2 0 16px, transparent 17px),
+      radial-gradient(circle at 100% 100%, #b9bcc2 0 16px, transparent 17px),
+      repeating-radial-gradient(circle at 3px 3px, #00000030 0 1px, transparent 1px 4px),
+      linear-gradient(180deg,#45413b,#2a2723); }
+  .reels { display:inline-flex; gap:14px; margin-left:auto; }
+  .reel { width:44px; height:44px; border-radius:50%; position:relative;
+    background:radial-gradient(circle,#d8d8dc 0 18%,transparent 19%),
+      repeating-conic-gradient(from 0deg,#c9ccd1 0 28deg,#3a3a3a 28deg 60deg);
+    border:2px solid #111; box-shadow:0 2px 6px #00000088; }
+  body.playing .reel { animation:reel-spin 2.4s linear infinite; }
+  body.playing .reel:last-child { animation-duration:3.6s; }
+  @keyframes reel-spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    body.playing .reel { animation:none; }
+  }
+  @media (max-width:640px) {
+    .unit-vp330 { border-left-width:10px; border-right-width:10px; }
+    .reel { width:34px; height:34px; }
+    .lcd { min-width:130px; }
+    #projectName { min-height:44px; flex:1 1 140px; min-width:0; }
+    .chain-entry button, .editor-row > button { min-height:44px; }
+    .chain-entry input[type=number], .chain-entry input[type=text], .chain-entry select { min-height:44px; }
+  }
+
   /* laptop/desktop mode: use the width — two-column rack, mouse precision */
   @media (min-width: 1100px) {
     #transport { padding-left: max(16px, calc((100vw - 1560px) / 2)); padding-right: max(16px, calc((100vw - 1560px) / 2)); }
@@ -155,7 +266,7 @@
 </head>
 <body>
 <header id="transport">
-  <h1>the rack <small>— roland in the deep, slice 2</small></h1>
+  <h1>the rack <small>— roland in the deep, slice 4</small></h1>
   <div class="tgroup">
     <button id="playBtn" aria-label="play or stop">▶ play</button>
     <button id="loopBtn" title="loop the current section">loop section</button>
@@ -172,12 +283,18 @@
   <div class="tgroup" id="chain" aria-label="section chain"></div>
   <div id="position">stopped</div>
   <div class="tgroup">
+    <input id="projectName" type="text" maxlength="80" aria-label="project name" title="project name">
+    <button id="wavBtn" title="render the whole chain to a wav file">export wav</button>
     <button id="exportBtn">export json</button>
     <button id="importBtn">import json</button>
     <input id="importFile" type="file" accept="application/json,.json" hidden>
     <button id="emptyBtn" title="start from a blank rack: default params, empty patterns, no notes">new empty project</button>
     <button id="resetBtn" title="bring back the shipped demo groove exactly">restore demo</button>
   </div>
+  <details id="chainDetails">
+    <summary>sections / chain</summary>
+    <div id="chainEditor"></div>
+  </details>
 </header>
 
 <main id="rack"></main>
@@ -192,6 +309,8 @@
   new empty project starts blank; restore demo brings the factory groove back; both ask before
   overwriting a project you have edited (export json keeps a copy forever).
   the demo groove is original; the cover gets orchestrated here in a later slice, privately.</p>
+  <p>keyboard (laptop): space play/stop · [ ] jump section · l loop · r rec auto ·
+  1–9 mute units in rack order · shift+1–9 solo.</p>
   <p id="saveState">autosave: indexeddb</p>
 </footer>
 
