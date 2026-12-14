@@ -528,3 +528,40 @@ slice 3. in order:
 - **proof level:** node tests and headless measurements in the build
   report; screenshots eyeballed at both widths. ear/phone/laptop
   verdict still oz's. slice 3 (the cover) is next and not started.
+
+## tactile pass build notes (2026-12-13, oz feedback same evening)
+
+oz poked slice 4: "is there a way to add new sections? also the
+interface works but like... it feels like im using a web app. not like
+im interacting with synthesizers. lol" — both treated as defects:
+discoverability failure and interaction-model failure, not user failure.
+
+- **add section is unmissable**: "+ section" and "duplicate section"
+  hardware buttons live in the chain strip itself, not the editor
+  panel. both append to the chain end (safe mid-playback, nothing
+  scheduled moves), become the edit target, autosave round-trips.
+  duplicate copies bars + pattern assignments (`duplicateSection`,
+  tested).
+- **controls became hardware**: every continuous control is a rotary
+  knob — drag vertically or horizontally, wheel, shift = fine,
+  double-click/tap resets to default, value readout on the faceplate
+  while turning. mixer gain/pan/echo-send and transport swing/master
+  are mini knobs; bpm is a stepper with an lcd readout. zero native
+  range sliders and zero selects remain anywhere: pattern length is a
+  button bank, automation/chain section pickers cycle, repeats/bars
+  are steppers.
+- **steps press and paint**: press travel, led in the button,
+  playhead bloom, drag across drum steps to paint the first cell's
+  state, sideways drag paints note/chord gates, `navigator.vibrate`
+  2ms on toggle, reduced-motion respected.
+- **switches and banks**: mute/solo/loop/rec are chunky illuminated
+  switches with throw; transport is a big start/stop; section and
+  pattern banks show one lit. file/project actions moved to a
+  back-panel strip below the sticky transport — hardware has one,
+  faceplates don't.
+- **proof level**: node tests 32/32; headless 390+1440 zero
+  overflow/console errors, +section while playing (chain 5→6→7,
+  playback continued), knob drag 700→8000hz with dblclick reset to
+  700, paint-drag and autosave reload verified, screenshots eyeballed.
+  whether it now *feels* like synthesizers is oz's hands to judge.
+  slice 3 (the cover) still next, still not started.
