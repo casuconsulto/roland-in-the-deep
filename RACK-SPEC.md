@@ -662,3 +662,38 @@ fixtures only.
   overflow; private cover imports and plays locally with the phrase
   triggering in void. whether it is funnier/more haunted than the
   proof render is oz's ear, by design.
+
+## slice 3 v2 build notes (2026-12-13, oz: "this is not rolling in the deep yet")
+
+oz listened to v1 and was right. diagnosis, concretely: the phrase
+audio was the chorus-window generated voice, but the arrangement
+under it was built from the verse representation's skeleton bars —
+whose bass-root detection reads a g pedal — smoothed into a g-minor
+groove. so the hook vocal floated over the wrong tonal center, at
+85% haunted, with no intro riff, no chorus lift, no song form, and
+a looping chain. an homage, not a cover.
+
+v2 fixes recognizability first, privacy unchanged (project, phrase
+audio, render all gitignored local files; nothing song-derived in
+git or the deployed bundle):
+
+- **form**: intro (2 bars) → verse ×4 sections → pre ×2 → chorus ×2
+  → outro, 38 bars at the measured 105bpm, following the
+  representation's word-timing timeline section by section.
+- **harmony**: c minor throughout, cm–bb–ab–ab per 4-bar section.
+  d-50 pseudo-piano plays the signature eighth-note chord-stab riff;
+  808 stomp/clap is the heartbeat; 303a bass follows roots, 303b
+  answers in the chorus, sh-101 needle, vp-330 choir pads in verse
+  becoming choir stabs in chorus, re-201 throws.
+- **voice**: three generated-voice phrases (verse / pre / chorus,
+  flite tts, stretch cap 2.5x, never the original stem), sliced by
+  offset so lines land on the section grid. chorus phrase contains
+  all three hook lines plus the tag (23 words in window, verified
+  against word timings — no skipped lines). haunted dial: verse
+  ~0.45 → pre ~0.3 → chorus 0.15–0.18, so the hook is front and
+  intelligible; phrase gain up in chorus.
+- **hard ending**: new public machinery — `playOnce` project flag.
+  chain is a song form, not a loop: scheduler stops after the last
+  step plus tail decay; outro's final bar is a single root hit.
+  grooves still loop by default (`playOnce` absent = false).
+- v1 project/render kept intact for a/b.
