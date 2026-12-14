@@ -11,7 +11,7 @@ import {
   moveChainEntry, setChainRepeats, setChainEntrySection,
   encodeWav, projectDurationSeconds, WAV_TAIL_SECONDS,
   classifyStepGesture, toggleStepGate, placeStepPitch, paintGateState,
-  chordNotes,
+  chordNotes, phraseTriggerMap, hauntedToPlayback,
 } from './core.js';
 import { createDemoProject } from './demo.js';
 import { createVoice } from './voices.js';
@@ -89,6 +89,85 @@ function applyMixer(unitId, instant = false) {
 }
 const applyAllMixer = (instant = false) => REGISTRY.forEach((u) => applyMixer(u.id, instant));
 
+// ------------------------------------------------------------- phrase lane
+// generated-voice phrases loaded locally inside the project file,
+// triggered per section through the vp-330 strip (mixer + re-201 send
+// apply). haunted dial smears formant/ensemble; timing never moves.
+const phraseBuffers = new Map(); // id -> { buffer, dataLen }
+const activePhrases = new Set();
+let phraseMapCache = { sig: null, map: null, totalSteps: 0 };
+window.__phraseStarts = 0; // headless verification hook
+
+function base64ToBytes(b64) {
+  const bin = atob(b64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+async function decodePhrases(audioCtx) {
+  for (const ph of project.phrases || []) {
+    const have = phraseBuffers.get(ph.id);
+    if (have && have.dataLen === ph.data.length) continue;
+    try {
+      const buffer = await audioCtx.decodeAudioData(base64ToBytes(ph.data).buffer);
+      phraseBuffers.set(ph.id, { buffer, dataLen: ph.data.length });
+    } catch { /* undecodable phrase stays silent, rack keeps playing */ }
+  }
+}
+function currentPhraseMap() {
+  const sig = JSON.stringify([project.chain,
+    project.sections.map((x) => [x.id, x.bars, x.phrase])]);
+  if (phraseMapCache.sig !== sig) {
+    phraseMapCache = { sig, map: phraseTriggerMap(project),
+                       totalSteps: chainLayout(project).totalSteps };
+  }
+  return phraseMapCache;
+}
+// one phrase voice: dry + formant ghost (ensemble chorus) into the
+// vp-330 strip, plus a haunted-scaled extra throw into the re-201.
+function playPhrase(audioCtx, trig, time, dest, echoIn, track) {
+  const entry = phraseBuffers.get(trig.phraseId);
+  if (!entry || trig.offsetSec >= entry.buffer.duration) return null;
+  const h = hauntedToPlayback(trig.haunted);
+  const src = audioCtx.createBufferSource();
+  src.buffer = entry.buffer;
+  const out = audioCtx.createGain();
+  out.gain.value = trig.gain;
+  const dry = audioCtx.createGain(); dry.gain.value = h.dry;
+  src.connect(dry); dry.connect(out);
+  if (h.formant > 0.01) {
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = h.formantHz; bp.Q.value = h.formantQ;
+    const ghost = audioCtx.createGain(); ghost.gain.value = h.formant;
+    const delay = audioCtx.createDelay(0.05); delay.delayTime.value = 0.016;
+    const lfo = audioCtx.createOscillator(); lfo.frequency.value = 0.6;
+    const lfoGain = audioCtx.createGain(); lfoGain.gain.value = 0.006 * h.ensemble;
+    lfo.connect(lfoGain); lfoGain.connect(delay.delayTime);
+    src.connect(bp); bp.connect(delay); delay.connect(ghost); ghost.connect(out);
+    lfo.start(time); lfo.stop(time + entry.buffer.duration + 0.1);
+    src._lfo = lfo;
+  }
+  out.connect(dest);
+  if (echoIn && h.send > 0.01) {
+    const send = audioCtx.createGain(); send.gain.value = h.send * 0.5;
+    out.connect(send); send.connect(echoIn);
+  }
+  src.start(time, trig.offsetSec);
+  window.__phraseStarts++;
+  if (track) {
+    activePhrases.add(src);
+    src.onended = () => activePhrases.delete(src);
+  }
+  return src;
+}
+function stopPhrases() {
+  for (const src of activePhrases) {
+    try { src.stop(); } catch {}
+    try { src._lfo?.stop(); } catch {}
+  }
+  activePhrases.clear();
+}
+
 // --------------------------------------------------------------- scheduler
 // lookahead loop over the webaudio clock. bar-quantized changes (section
 // jumps, pattern assignments) apply when the next bar-start step is
@@ -114,6 +193,11 @@ function scheduleStep(globalStep, stepTime) {
     audioUnits[def.id].voice.applyStepParams(
       applyGrabOverrides(def.id, resolvedParams(project, def.id, pattern, patternStep)), time);
   }
+  const { map, totalSteps } = currentPhraseMap();
+  const trigs = map.get(((globalStep % totalSteps) + totalSteps) % totalSteps);
+  if (trigs) for (const trig of trigs)
+    playPhrase(ctx, trig, time, audioUnits.vp330.gain,
+               audioUnits.re201.voice.input, true);
   scheduled.push({ time, position });
   while (scheduled.length && scheduled[0].time < ctx.currentTime - 0.5) scheduled.shift();
 }
@@ -155,6 +239,7 @@ function tick() {
 async function play() {
   ensureAudio();
   await ctx.resume();
+  await decodePhrases(ctx);
   // undo stop's silence: echo input back on its (empty) delay line,
   // master back to the project's level. stop mutated no project state.
   audioUnits.re201.voice.resume?.();
@@ -180,6 +265,7 @@ function stop() {
   // so already-scheduled lookahead notes land in silence.
   playing = false;
   clearInterval(timer);
+  stopPhrases();
   pendingJumpEntry = null;
   pendingAssignments = [];
   if (ctx) {
@@ -290,9 +376,9 @@ function renderChain() {
     btn.title = 'jump here on the next bar';
     btn.onclick = () => {
       editEntryIndex = i;
-      if (!playing) { currentEntryIndex = i; renderChain(); renderPatternBars(); return; }
+      if (!playing) { currentEntryIndex = i; renderChain(); renderPatternBars(); renderPhrasePanel(); return; }
       pendingJumpEntry = i;
-      renderChain(); renderPatternBars();
+      renderChain(); renderPatternBars(); renderPhrasePanel();
     };
     chain.append(btn);
   });
@@ -1067,11 +1153,13 @@ function renderUnit(def) {
     <div class="pattern-bar"></div>
     <div class="grid"></div>
     <div class="step-editor"></div>
+    ${def.id === 'vp330' ? '<div class="phrase-lane"></div>' : ''}
     <div class="automation"></div>`;
   const els = {
     root, led: $('.led', root), grid: $('.grid', root),
     patternBar: $('.pattern-bar', root), editor: $('.step-editor', root),
     lane: $('.automation', root), readout: $('.face-readout', root),
+    phraseLane: $('.phrase-lane', root),
     stepCells: {}, laneCells: {},
   };
   unitEls[def.id] = els;
@@ -1140,6 +1228,81 @@ const unitObserver = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: '120px' });
 
+// vp-330 phrase lane panel: assign a locally-loaded phrase to the
+// section being edited, haunted dial per section. phrases embed in
+// the project file (base64) — private projects stay one local file.
+function renderPhrasePanel() {
+  const host = unitEls.vp330?.phraseLane;
+  if (!host) return;
+  host.innerHTML = '';
+  const section = project.sections.find((x) => x.id === currentSectionId());
+  const phrases = project.phrases || [];
+  const label = document.createElement('span');
+  label.className = 'plabel';
+  label.textContent = 'phrase lane';
+  host.append(label);
+  const cycle = document.createElement('button');
+  const cur = section?.phrase;
+  cycle.textContent = cur
+    ? `“${section.name}”: ${phrases.find((x) => x.id === cur.phraseId)?.name || cur.phraseId} ▸`
+    : `“${section?.name}”: no phrase ▸`;
+  cycle.title = 'tap to cycle this section’s phrase (none, then each loaded phrase)';
+  cycle.onclick = () => {
+    if (!section) return;
+    const ids = [null, ...phrases.map((x) => x.id)];
+    const next = ids[(ids.indexOf(cur?.phraseId ?? null) + 1) % ids.length];
+    section.phrase = next
+      ? { phraseId: next, atStep: 0, offsetSec: 0, gain: 0.9, haunted: 0.5 }
+      : null;
+    renderPhrasePanel(); touch();
+  };
+  host.append(cycle);
+  if (cur) {
+    const step = (text, fn) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.onclick = () => { fn(); renderPhrasePanel(); touch(); };
+      host.append(b);
+    };
+    const h = document.createElement('span');
+    h.textContent = `haunted ${Math.round(cur.haunted * 100)}%`;
+    host.append(h);
+    step('haunted −', () => { cur.haunted = Math.max(0, +(cur.haunted - 0.1).toFixed(2)); });
+    step('haunted +', () => { cur.haunted = Math.min(1, +(cur.haunted + 0.1).toFixed(2)); });
+    const g = document.createElement('span');
+    g.textContent = `gain ${cur.gain.toFixed(2)}`;
+    host.append(g);
+    step('gain −', () => { cur.gain = Math.max(0, +(cur.gain - 0.1).toFixed(2)); });
+    step('gain +', () => { cur.gain = Math.min(1.5, +(cur.gain + 0.1).toFixed(2)); });
+  }
+  const load = document.createElement('button');
+  load.textContent = '+ load phrase audio';
+  load.title = 'embed a local audio file as a phrase (stays in the project file, never uploaded)';
+  const file = document.createElement('input');
+  file.type = 'file'; file.accept = 'audio/*'; file.hidden = true;
+  load.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files[0];
+    if (!f) return;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const id = `phrase-${Date.now().toString(36)}`;
+    project.phrases = [...phrases,
+      { id, name: f.name.slice(0, 80), mime: f.type || 'audio/wav', data: btoa(bin) }];
+    phraseBuffers.delete(id);
+    renderPhrasePanel(); touch();
+  };
+  host.append(load, file);
+  const hint = document.createElement('span');
+  hint.className = 'hint';
+  hint.textContent = phrases.length
+    ? `${phrases.length} phrase(s) embedded in this project file`
+    : 'no phrases loaded — import a private project or load audio';
+  host.append(hint);
+}
+
 function renderAll() {
   $('#projectName').value = project.name;
   paintBpm();
@@ -1152,6 +1315,7 @@ function renderAll() {
   renderChain();
   renderChainEditor();
   renderPatternBars();
+  renderPhrasePanel();
   paintLcd();
 }
 
@@ -1424,6 +1588,11 @@ async function exportWav() {
     }
     const { totalSteps } = chainLayout(project);
     const stepDur = stepDuration(project.bpm);
+    await decodePhrases(ctx);
+    for (const [step, trigs] of phraseTriggerMap(project))
+      for (const trig of trigs)
+        playPhrase(ctx, trig, step * stepDur, units.vp330.gain,
+                   units.re201.voice.input, false);
     for (let step = 0; step < totalSteps; step++) {
       const { position, events } = eventsAt(project, step);
       const time = step * stepDur + swingDelay(position.stepInBar, project.swing, project.bpm);

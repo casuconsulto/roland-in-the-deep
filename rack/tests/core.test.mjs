@@ -7,6 +7,7 @@ import {
   automationValueAt, chainLayout, resolvePosition, eventsAt, isAudible,
   stepDuration, swingDelay, serializeProject, deserializeProject,
   normalizeProject, chordNotes, recordAutomation, CHORD_TYPES,
+  phraseTriggerMap, hauntedToPlayback, createEmptyProject,
 } from '../js/core.js';
 import { createDemoProject } from '../js/demo.js';
 
@@ -443,4 +444,38 @@ test('one tap toggles gate; drag places then adjusts, never ungates', async () =
   // paint state: first cell toggles itself, that state paints across
   assert.equal(paintGateState(false), true);  // from empty: paint notes on
   assert.equal(paintGateState(true), false);  // from gated: erase
+});
+
+test('phrase lane: normalize, triggers, haunted map (synthetic only)', () => {
+  const raw = JSON.parse(serializeProject(createDemoProject()));
+  raw.phrases = [
+    { id: 'synth', name: 'synthetic tone', mime: 'audio/wav', data: 'UklGRg==' },
+    { id: 'bad', name: 'bad data', mime: 'audio/wav', data: 'not base64!!' },
+    { id: 'empty', name: 'empty', mime: 'audio/wav', data: '' },
+  ];
+  raw.sections[0].phrase = { phraseId: 'synth', atStep: 0, offsetSec: 0.5, gain: 0.8, haunted: 0.4 };
+  raw.sections[1].phrase = { phraseId: 'nope', atStep: 0 }; // unknown id dropped
+  const p = normalizeProject(raw);
+  assert.equal(p.phrases.length, 1);
+  assert.equal(p.phrases[0].id, 'synth');
+  assert.equal(p.sections[0].phrase.haunted, 0.4);
+  assert.equal(p.sections[1].phrase, null);
+  // roundtrip keeps the phrase
+  const p2 = deserializeProject(serializeProject(p));
+  assert.equal(p2.phrases[0].data, 'UklGRg==');
+  assert.equal(p2.sections[0].phrase.offsetSec, 0.5);
+  // triggers: section 0 repeats in the demo chain -> one per repeat
+  const map = phraseTriggerMap(p);
+  const first = [...map.entries()].sort((a, b) => a[0] - b[0]);
+  assert.ok(first.length >= 1);
+  assert.equal(first[0][0], 0);
+  assert.equal(first[0][1][0].phraseId, 'synth');
+  // haunted map: dry falls, ghost rises, timing untouched (no rate)
+  const dry = hauntedToPlayback(0), ghost = hauntedToPlayback(1);
+  assert.ok(dry.dry > ghost.dry && ghost.formant > dry.formant);
+  assert.ok(ghost.formantHz < dry.formantHz && ghost.send > dry.send);
+  assert.equal(hauntedToPlayback(5).dry, ghost.dry); // clamped
+  // no phrases in demo/empty by default
+  assert.deepEqual(createDemoProject().phrases, []);
+  assert.deepEqual(createEmptyProject().phrases, []);
 });

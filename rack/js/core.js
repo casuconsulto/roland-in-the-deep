@@ -340,6 +340,76 @@ export function resolvedParams(project, unitId, pattern, step) {
   return params;
 }
 
+// ------------------------------------------------------- phrase lane
+// a phrase is a chunk of generated voice audio the user loads locally
+// (vp-330 modulator). it lives inside the project file as embedded
+// base64 so a private project is one file; it is never part of the
+// shipped demo and the rack treats it as opaque audio. a section may
+// trigger one phrase at a step offset, with a haunted dial that
+// trades intelligibility for formant/ensemble smear (timing never
+// moves: no playback-rate tricks, the words stay on the grid).
+
+export const PHRASE_DATA_MAX = 12 * 1024 * 1024; // base64 chars
+
+export function normalizePhrase(raw, i) {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = typeof raw.data === 'string' ? raw.data : '';
+  if (!data || data.length > PHRASE_DATA_MAX || !/^[a-zA-Z0-9+/=\s]+$/.test(data))
+    return null;
+  return {
+    id: String(raw.id || `phrase-${i + 1}`),
+    name: String(raw.name || `phrase ${i + 1}`).slice(0, 80),
+    mime: String(raw.mime || 'audio/wav').slice(0, 40),
+    data,
+  };
+}
+
+export function normalizeSectionPhrase(raw, phraseIds) {
+  if (!raw || typeof raw !== 'object' || !phraseIds.has(raw.phraseId))
+    return null;
+  return {
+    phraseId: String(raw.phraseId),
+    atStep: Math.min(255, Math.max(0, Math.round(raw.atStep) || 0)),
+    offsetSec: Math.min(600, Math.max(0, Number(raw.offsetSec) || 0)),
+    gain: Math.min(1.5, Math.max(0, raw.gain ?? 0.9)),
+    haunted: Math.min(1, Math.max(0, Number(raw.haunted) || 0)),
+  };
+}
+
+// haunted 0 = dry and intelligible; 1 = formant-smeared ensemble
+// ghost. pure mapping so the dial is testable without audio.
+export function hauntedToPlayback(haunted) {
+  const h = Math.min(1, Math.max(0, Number(haunted) || 0));
+  return {
+    dry: 1 - 0.55 * h,          // direct voice level
+    formant: 0.9 * h,           // bandpassed ghost level
+    formantHz: 1100 - 550 * h,  // ghost formant sinks as it haunts
+    formantQ: 2 + 7 * h,
+    ensemble: h,                // chorus depth on the ghost path
+    send: 0.15 + 0.65 * h,      // extra re-201 throw
+  };
+}
+
+// every phrase trigger in the chain, keyed by global step within one
+// chain pass. a repeating section retriggers its phrase each repeat.
+export function phraseTriggerMap(project) {
+  const { entries } = chainLayout(project);
+  const map = new Map();
+  for (const entry of entries) {
+    const trig = entry.section.phrase;
+    if (!trig) continue;
+    const sectionSteps = entry.section.bars * STEPS_PER_BAR;
+    for (let r = 0; r < entry.repeats; r++) {
+      const step = entry.startStep + r * sectionSteps + trig.atStep;
+      if (step >= entry.startStep + entry.steps) continue;
+      if (!map.has(step)) map.set(step, []);
+      map.get(step).push({ ...trig, sectionId: entry.sectionId,
+                           entryIndex: entry.index, repeatIndex: r });
+    }
+  }
+  return map;
+}
+
 // ------------------------------------------------------- sections and chain
 // a section is a named bundle: bars long, one pattern choice per unit.
 // the chain is the song form: ordered {sectionId, repeats} entries.
@@ -495,8 +565,11 @@ export function normalizeProject(raw) {
     bpm: Math.min(240, Math.max(40, Number(raw.bpm) || 120)),
     swing: Math.min(0.75, Math.max(0, Number(raw.swing) || 0)),
     master: Math.min(1, Math.max(0, raw.master ?? 0.8)),
-    units: {}, sections: [], chain: [],
+    units: {}, sections: [], chain: [], phrases: [],
   };
+  project.phrases = (Array.isArray(raw.phrases) ? raw.phrases : [])
+    .map((ph, i) => normalizePhrase(ph, i)).filter(Boolean);
+  const phraseIds = new Set(project.phrases.map((ph) => ph.id));
   for (const def of REGISTRY) {
     const u = raw.units?.[def.id] || {};
     const state = emptyUnitState(def.id);
@@ -520,6 +593,7 @@ export function normalizeProject(raw) {
       const idx = Math.round(s.patterns?.[def.id]) || 0;
       return [def.id, Math.min(project.units[def.id].patterns.length - 1, Math.max(0, idx))];
     })),
+    phrase: normalizeSectionPhrase(s.phrase, phraseIds),
   }));
   const sectionIds = new Set(project.sections.map((s) => s.id));
   project.chain = (Array.isArray(raw.chain) && raw.chain.length ? raw.chain : [{ sectionId: project.sections[0].id, repeats: 1 }])
@@ -579,6 +653,7 @@ export function addSection(project, name) {
     id, name: String(name || `section ${n}`).slice(0, 40) || `section ${n}`,
     bars: 2,
     patterns: Object.fromEntries(REGISTRY.map((def) => [def.id, 0])),
+    phrase: null,
   };
   project.sections.push(section);
   return section;
@@ -596,6 +671,7 @@ export function duplicateSection(project, sectionId) {
   const section = {
     id, name, bars: src.bars,
     patterns: { ...src.patterns }, // same pattern assignments, own section
+    phrase: src.phrase ? { ...src.phrase } : null,
   };
   project.sections.push(section);
   return section;
