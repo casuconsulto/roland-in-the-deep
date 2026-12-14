@@ -137,7 +137,7 @@ export const REGISTRY = [
     label: 'RE-201', tagline: 'space echo throws; feedback slowly eating the room',
     params: [
       num('delayTime', 'delay time', 0.05, 1.2, 0.38, 's'),
-      num('feedback', 'feedback', 0, 0.92, 0.45),
+      num('feedback', 'feedback', 0, 0.85, 0.45),
       num('wow', 'wow/flutter', 0, 1, 0.35),
       num('saturation', 'tape sat', 0, 1, 0.4),
       num('spring', 'spring verb', 0, 1, 0.25),
@@ -391,6 +391,19 @@ export const swingDelay = (stepInBar, swing, bpm) =>
   stepInBar % 2 === 1 ? Math.min(0.75, Math.max(0, swing)) * stepDuration(bpm) : 0;
 export const midiToFreq = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
+// ------------------------------------------------------- re-201 loop safety
+// stop means silence, and even while playing the echo must decay.
+// the tape saturation sits INSIDE the feedback loop, so its small-signal
+// slope multiplies the feedback gain: tanh(1.6x) alone has slope 1.6 at
+// zero, which made demo feedback 0.78 a loop gain of 1.25 — a
+// self-sustaining limit cycle that kept looping after stop (oz, dec 13).
+// dividing by 1.6 makes the slope exactly 1 at zero, so loop gain is
+// just the feedback value, and the cap keeps that below unity with room.
+export const MAX_FEEDBACK = 0.85;
+export const effectiveFeedback = (v) =>
+  Math.min(MAX_FEEDBACK, Math.max(0, Number(v) || 0));
+export const tapeSaturation = (x) => Math.tanh(1.6 * x) / 1.6;
+
 // ------------------------------------------------------------ serialization
 
 export const PROJECT_VERSION = 1;
@@ -401,6 +414,25 @@ export function emptyUnitState(unitId) {
     mixer: { gain: 0.8, pan: 0, mute: false, solo: false, send: 0 },
     patterns: [makePattern(unitId, 'pattern 1', 16)],
   };
+}
+
+// a genuinely blank project: every unit present at default params, one
+// empty 16-step pattern each, no notes anywhere, echo sends at zero,
+// one section, simple chain. not the demo with mutes — blank.
+export function createEmptyProject() {
+  return normalizeProject({
+    version: PROJECT_VERSION,
+    name: 'empty project',
+    bpm: 120,
+    swing: 0,
+    master: 0.8,
+    units: Object.fromEntries(REGISTRY.map((def) => [def.id, emptyUnitState(def.id)])),
+    sections: [{
+      id: 'section-1', name: 'section 1', bars: 2,
+      patterns: Object.fromEntries(REGISTRY.map((def) => [def.id, 0])),
+    }],
+    chain: [{ sectionId: 'section-1', repeats: 2 }],
+  });
 }
 
 export function normalizeProject(raw) {

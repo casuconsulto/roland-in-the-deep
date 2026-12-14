@@ -152,10 +152,10 @@ export function createDemoProject() {
   re201void.automation.feedback = lane(16, [[0, 0.35]]);
   re201void.automation.delayTime = lane(16, [[0, 0.51]]);
   const re201needle = makePattern('re201', 'throws lengthen', 16);
-  re201needle.automation.feedback = lane(16, [[0, 0.5], [8, 0.62]]);
+  re201needle.automation.feedback = lane(16, [[0, 0.45], [8, 0.55]]);
   re201needle.automation.delayTime = lane(16, [[0, 0.38]]);
   const re201stack = makePattern('re201', 'eating the room', 16);
-  re201stack.automation.feedback = lane(16, [[0, 0.55], [12, 0.78]]);
+  re201stack.automation.feedback = lane(16, [[0, 0.5], [12, 0.68]]);
   re201stack.automation.delayTime = lane(16, [[0, 0.29]]);
 
   return normalizeProject({

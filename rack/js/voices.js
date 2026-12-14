@@ -3,7 +3,7 @@
 // of the box, drawn with oscillators, noise, filters, and envelopes.
 // a voice factory per registry entry; adding a bench unit adds one here.
 
-import { midiToFreq } from './core.js';
+import { midiToFreq, effectiveFeedback, tapeSaturation } from './core.js';
 
 const noiseBuffers = new WeakMap();
 function noiseBuffer(ctx) {
@@ -171,8 +171,8 @@ function mono303(ctx, out) {
   const osc = ctx.createOscillator();
   osc.type = 'sawtooth'; osc.frequency.value = 110;
   const drive = ctx.createWaveShaper();
-  const curve = new Float32Array(256);
-  for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(2.2 * x); }
+  const curve = new Float32Array(257);
+  for (let i = 0; i < 257; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(2.2 * x); }
   drive.curve = curve;
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass'; filter.frequency.value = 700; filter.Q.value = 12;
@@ -428,7 +428,7 @@ function polyD50(ctx, out) {
     allNotesOff(time) {
       for (const amp of active) {
         amp.gain.cancelScheduledValues(time);
-        amp.gain.setTargetAtTime(0.0001, time, 0.05);
+        amp.gain.setTargetAtTime(0.0001, time, 0.03);
       }
       active.clear();
     },
@@ -503,7 +503,7 @@ function polyVP330(ctx, out) {
     allNotesOff(time) {
       for (const amp of active) {
         amp.gain.cancelScheduledValues(time);
-        amp.gain.setTargetAtTime(0.0001, time, 0.05);
+        amp.gain.setTargetAtTime(0.0001, time, 0.03);
       }
       active.clear();
     },
@@ -514,60 +514,90 @@ function polyVP330(ctx, out) {
 // saturation + tone lowpass in the feedback path, wow/flutter lfo on the
 // delay time, cheap spring reverb (generated noise ir) in parallel.
 // input is where mixer sends land; output goes to the unit's mixer strip.
+//
+// stop means silence: allNotesOff flushes the box — input disconnected,
+// delay/spring graph rebuilt fresh so no tail can resurrect on the next
+// play. resume() reconnects the input; params are preserved across the
+// flush, so stopping never neuters the echo or mutates the project.
+// loop safety (saturation slope, feedback cap) lives in core.js.
 function fxRE201(ctx, out) {
   const input = ctx.createGain();
-  const delay = ctx.createDelay(1.5); delay.delayTime.value = 0.38;
-  const sat = ctx.createWaveShaper();
-  const curve = new Float32Array(256);
-  for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(1.6 * x); }
-  sat.curve = curve;
-  const loopTone = ctx.createBiquadFilter();
-  loopTone.type = 'lowpass'; loopTone.frequency.value = 2800;
-  const feedback = ctx.createGain(); feedback.gain.value = 0.45;
-  const wet = ctx.createGain(); wet.gain.value = 0.9;
-  input.connect(delay);
-  delay.connect(sat); sat.connect(loopTone); loopTone.connect(feedback);
-  feedback.connect(delay);
-  delay.connect(wet); wet.connect(out);
-  // wow/flutter
+  const satCurve = new Float32Array(257); // odd length: exact zero at center, no DC injection into the loop
+  for (let i = 0; i < 257; i++) satCurve[i] = tapeSaturation(i / 128 - 1);
+  // wow/flutter lfos persist across flushes; they re-aim at each new delay
   const wowLfo = ctx.createOscillator(); wowLfo.frequency.value = 0.7;
   const flutterLfo = ctx.createOscillator(); flutterLfo.frequency.value = 6.3;
   const wowGain = ctx.createGain(); wowGain.gain.value = 0.0012;
   const flutterGain = ctx.createGain(); flutterGain.gain.value = 0.0003;
-  wowLfo.connect(wowGain); wowGain.connect(delay.delayTime); wowLfo.start();
-  flutterLfo.connect(flutterGain); flutterGain.connect(delay.delayTime); flutterLfo.start();
-  // spring: generated stereo noise ir, boing approximated by bandpass ring
-  const spring = ctx.createConvolver();
-  const irLen = Math.floor(ctx.sampleRate * 1.6);
-  const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const d = ir.getChannelData(ch);
-    for (let i = 0; i < irLen; i++)
-      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.6) *
-        (0.7 + 0.3 * Math.sin(i / ctx.sampleRate * 2 * Math.PI * 37));
+  wowLfo.connect(wowGain); wowLfo.start();
+  flutterLfo.connect(flutterGain); flutterLfo.start();
+
+  let delay, feedback, loopTone, springGain, nodes = [];
+  let lastParams = { delayTime: 0.38, feedback: 0.45, wow: 0.35, tone: 0.55, spring: 0.25 };
+  let flushed = false;
+
+  function build() {
+    delay = ctx.createDelay(1.5);
+    const sat = ctx.createWaveShaper(); sat.curve = satCurve;
+    loopTone = ctx.createBiquadFilter(); loopTone.type = 'lowpass';
+    feedback = ctx.createGain();
+    const wet = ctx.createGain(); wet.gain.value = 0.9;
+    delay.connect(sat); sat.connect(loopTone); loopTone.connect(feedback);
+    feedback.connect(delay);
+    delay.connect(wet); wet.connect(out);
+    wowGain.disconnect(); flutterGain.disconnect();
+    wowGain.connect(delay.delayTime); flutterGain.connect(delay.delayTime);
+    // spring: generated stereo noise ir, boing approximated by ring mod
+    const spring = ctx.createConvolver();
+    const irLen = Math.floor(ctx.sampleRate * 1.6);
+    const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < irLen; i++)
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.6) *
+          (0.7 + 0.3 * Math.sin(i / ctx.sampleRate * 2 * Math.PI * 37));
+    }
+    spring.buffer = ir;
+    springGain = ctx.createGain();
+    spring.connect(springGain); springGain.connect(out);
+    nodes = [delay, sat, loopTone, feedback, wet, spring, springGain];
+    if (!flushed) { input.connect(delay); input.connect(spring); }
+    apply(lastParams, ctx.currentTime, true);
   }
-  spring.buffer = ir;
-  const springGain = ctx.createGain(); springGain.gain.value = 0.25;
-  input.connect(spring); spring.connect(springGain); springGain.connect(out);
-  const apply = (p, time) => {
-    delay.delayTime.setTargetAtTime(p.delayTime, time, 0.05);
-    feedback.gain.setTargetAtTime(p.feedback, time, 0.05);
-    wowGain.gain.setTargetAtTime(0.004 * (p.wow ?? 0.35), time, 0.1);
-    flutterGain.gain.setTargetAtTime(0.001 * (p.wow ?? 0.35), time, 0.1);
-    loopTone.frequency.setTargetAtTime(700 + 5200 * (p.tone ?? 0.55), time, 0.05);
-    springGain.gain.setTargetAtTime(0.9 * (p.spring ?? 0.25), time, 0.05);
-    // saturation amount rides the loop drive via feedback trim
-    sat.curve = curve;
-  };
+  function apply(p, time, instant = false) {
+    lastParams = { ...lastParams, ...p };
+    const q = lastParams;
+    const set = (param, value) => instant
+      ? param.setValueAtTime(value, time)
+      : param.setTargetAtTime(value, time, 0.05);
+    set(delay.delayTime, q.delayTime);
+    set(feedback.gain, effectiveFeedback(q.feedback));
+    set(wowGain.gain, 0.004 * (q.wow ?? 0.35));
+    set(flutterGain.gain, 0.001 * (q.wow ?? 0.35));
+    set(loopTone.frequency, 700 + 5200 * (q.tone ?? 0.55));
+    set(springGain.gain, 0.9 * (q.spring ?? 0.25));
+  }
+  build();
   return {
     input,
-    applyStepParams: apply,
-    setParam(id, value, time) {
-      const p = { delayTime: delay.delayTime.value, feedback: feedback.gain.value,
-        wow: 0.35, tone: 0.55, spring: springGain.gain.value / 0.9, [id]: value };
-      apply(p, time);
+    applyStepParams: (p, time) => apply(p, time),
+    setParam(id, value, time) { apply({ [id]: value }, time); },
+    // stop: cut the input, tear the loop down, rebuild it empty.
+    // the fresh delay line holds no audio, so nothing can ring or
+    // resurrect; params survive in lastParams for the next play.
+    allNotesOff() {
+      flushed = true;
+      try { input.disconnect(); } catch { /* already disconnected */ }
+      for (const n of nodes) { try { n.disconnect(); } catch { /* gone */ } }
+      build();
     },
-    allNotesOff() { /* tails ring out; that's the point of the box */ },
+    resume() {
+      if (!flushed) return;
+      flushed = false;
+      // rebuild once more so input lands on a guaranteed-empty line
+      for (const n of nodes) { try { n.disconnect(); } catch { /* gone */ } }
+      build();
+    },
   };
 }
 
