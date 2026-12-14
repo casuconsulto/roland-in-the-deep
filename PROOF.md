@@ -150,3 +150,38 @@ renders gitignored, corpus read by path.
   1.14x tempo + -4st is audible on close listen; bar alignment is
   onset-anchored, not downbeat-verified against either song's true
   bar 1; mono 22050hz stems, so no stereo width. oz's ears are the gate.
+
+## full-song haunted remix, absurd gm edition (oz ruling dec 13 21:22)
+
+- oz: "here i just want the full rolling in the deep haunted remix with
+  midi instruments and heavily synthetic tts vocals" + "i need a more
+  absurd midi instrumentation selection tho". actual-vocal mashup is
+  ransom-note territory, separate build; this is the representation one.
+- `roland/full.py`: phrase-level tts vocal across all 34 corpus phrases
+  (326 words, 228s), hawking register, dial 0.85; full-duration gm
+  backing, density driven per bar by instrumental-stem loudness +
+  vocal-phrase presence (sparse verse, fuller chorus, 180.0-207.2s
+  phrase gap = backing-only break, 5s faded ending).
+- absurd palette (bank extended in synth.py, real gm numbers): music
+  box gm10 riff sparse / celesta gm9 full, melodic tom gm117 bass hits
+  over synth bass gm38 floor, goblins gm101 / echoes gm102 / crystal
+  gm98 pads rotating per 4 bars, voice lead gm85 + fifths gm86 as the
+  fake choir, woodblock gm115 heartbeat, agogo gm113 offbeats, tinkle
+  bell gm112, taiko gm116 downbeats, reverse cymbal gm119 swells into
+  fuller sections, stomp/clap underneath full bars only.
+- harmony measured then smoothed: raw chroma drifts (G/Gm verse,
+  C/Abm later choruses); key-constrained viterbi (family
+  Cm/Bb/Ab/G/Eb/Fm, transition penalty 0.3, same chroma+bass emission
+  as chord_per_bar) recovers Cm Bb Ab Ab in every chorus from the
+  measurement itself. verse still reads G-heavy — chroma's opinion,
+  documented, not corrected from memory. bridge bars ~151-160 read
+  Eb/Ab, the one real departure.
+- full vocal whisper base: **82.5%** overlap (269/326, seq 0.742),
+  vs 82.0% chorus-only phrase render. diction holds full-song.
+- lyric-layer gaps unchanged and audible as absences: missing chorus
+  line (see above), phrase gaps at 60.9-63.5, 65.4-67.6, 70.2-72.8,
+  120.3-122.9, 180.0-207.2 (break), 208.6-213.5s. rendered what's in
+  the data; nothing patched.
+- renders gitignored: full-mix.mp3/wav (228.0s, peak 0.92),
+  full-vocal.wav, full-backing.wav, full-recipe.json,
+  data/full-skeleton.mid. tests 38/38.
