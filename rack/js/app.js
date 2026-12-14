@@ -7,6 +7,9 @@ import {
   PATTERN_LENGTHS, STEPS_PER_BAR, chainLayout, resolvePosition, eventsAt,
   isAudible, stepDuration, swingDelay, serializeProject, deserializeProject,
   resolvedParams, recordAutomation, CHORD_TYPES, createEmptyProject,
+  addSection, renameSection, setSectionBars, addChainEntry, removeChainEntry,
+  moveChainEntry, setChainRepeats, setChainEntrySection,
+  encodeWav, projectDurationSeconds, WAV_TAIL_SECONDS,
 } from './core.js';
 import { createDemoProject } from './demo.js';
 import { createVoice } from './voices.js';
@@ -34,6 +37,7 @@ let playing = false, timer = null;
 let nextStepTime = 0, nextGlobalStep = 0, currentEntryIndex = 0;
 let pendingJumpEntry = null;       // bar-quantized section jump
 let pendingAssignments = [];       // bar-quantized pattern assignments
+let pendingEdits = [];             // bar-quantized chain/section edits
 let loopSection = false;
 let recAuto = false; // automation record arm (knob moves write breakpoints)
 const scheduled = [];              // {time, position} for the playhead
@@ -111,6 +115,8 @@ function scheduleStep(globalStep, stepTime) {
 }
 
 function applyBarQuantized() {
+  for (const fn of pendingEdits) fn();
+  pendingEdits = [];
   for (const a of pendingAssignments) {
     const section = project.sections.find((s) => s.id === a.sectionId);
     if (section) section.patterns[a.unitId] = a.patternIndex;
@@ -128,7 +134,8 @@ function applyBarQuantized() {
 function tick() {
   while (nextStepTime < ctx.currentTime + 0.12) {
     const pos = resolvePosition(project, nextGlobalStep);
-    if (pos.stepInBar === 0 && (pendingJumpEntry != null || pendingAssignments.length))
+    if (pos.stepInBar === 0 &&
+        (pendingJumpEntry != null || pendingAssignments.length || pendingEdits.length))
       applyBarQuantized();
     scheduleStep(nextGlobalStep, nextStepTime);
     nextStepTime += stepDuration(project.bpm);
@@ -157,6 +164,7 @@ async function play() {
   tick();
   $('#playBtn').textContent = '■ stop';
   $('#playBtn').classList.add('playing');
+  document.body.classList.add('playing');
   requestAnimationFrame(drawPlayhead);
 }
 function stop() {
@@ -177,6 +185,7 @@ function stop() {
   scheduled.length = 0;
   $('#playBtn').textContent = '▶ play';
   $('#playBtn').classList.remove('playing');
+  document.body.classList.remove('playing');
   $('#position').textContent = 'stopped';
   clearPlayhead();
 }
@@ -620,7 +629,7 @@ function renderLane(unitId) {
 
 function renderUnit(def) {
   const root = document.createElement('section');
-  root.className = 'unit';
+  root.className = `unit unit-${def.id}`;
   root.style.setProperty('--u-bg', def.faceplate.bg);
   root.style.setProperty('--u-panel', def.faceplate.panel);
   root.style.setProperty('--u-ink', def.faceplate.ink);
@@ -631,6 +640,8 @@ function renderUnit(def) {
       <span class="led"></span><h2>${def.label}</h2>
       <span class="kind">${{ mono: 'mono seq', drum: 'drum', poly: 'poly', fx: 'send fx' }[def.kind]}</span>
       <span class="tagline">${def.tagline}</span>
+      ${def.id === 'd50' ? '<span class="lcd" aria-hidden="true"></span>' : ''}
+      ${def.id === 're201' ? '<span class="reels" aria-hidden="true"><span class="reel"></span><span class="reel"></span></span>' : ''}
     </div>
     <div class="mixer"></div>
     <div class="knobs"></div>
@@ -697,6 +708,7 @@ function renderUnit(def) {
 }
 
 function renderAll() {
+  $('#projectName').value = project.name;
   $('#bpm').value = project.bpm;
   $('#swing').value = project.swing;
   $('#master').value = project.master;
@@ -704,7 +716,92 @@ function renderAll() {
   rack.innerHTML = '';
   for (const def of REGISTRY) rack.append(renderUnit(def));
   renderChain();
+  renderChainEditor();
   renderPatternBars();
+  paintLcd();
+}
+
+function paintLcd(sectionName) {
+  const lcd = $('.unit-d50 .lcd');
+  if (!lcd) return;
+  const preset = project.units.d50.params.preset;
+  lcd.textContent = `${preset}${sectionName ? ` · ${sectionName}` : ''}`;
+}
+
+// ------------------------------------------------------- chain editor ui
+// structural edits queue to the next bar while playing, apply at once
+// while stopped. rename is cosmetic and immediate.
+function queueEdit(fn) {
+  const apply = () => {
+    fn();
+    currentEntryIndex = Math.min(currentEntryIndex, project.chain.length - 1);
+    renderChain(); renderChainEditor(); renderPatternBars(); touch();
+  };
+  if (playing) pendingEdits.push(apply);
+  else apply();
+}
+function renderChainEditor() {
+  const host = $('#chainEditor');
+  if (!host) return;
+  host.innerHTML = '';
+  const mkBtn = (label, title, fn) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.title = title;
+    b.onclick = fn;
+    return b;
+  };
+  const chainRow = document.createElement('div');
+  chainRow.className = 'editor-row';
+  chainRow.insertAdjacentHTML('beforeend', '<span class="elabel">chain</span>');
+  project.chain.forEach((entry, i) => {
+    const wrap = document.createElement('span');
+    wrap.className = 'chain-entry';
+    const sel = document.createElement('select');
+    sel.setAttribute('aria-label', `chain entry ${i + 1} section`);
+    for (const sec of project.sections) {
+      const opt = document.createElement('option');
+      opt.value = sec.id; opt.textContent = sec.name;
+      if (sec.id === entry.sectionId) opt.selected = true;
+      sel.append(opt);
+    }
+    sel.onchange = () => queueEdit(() => setChainEntrySection(project, i, sel.value));
+    const reps = document.createElement('input');
+    reps.type = 'number'; reps.min = 1; reps.max = 64; reps.value = entry.repeats;
+    reps.title = 'repeats'; reps.setAttribute('aria-label', `chain entry ${i + 1} repeats`);
+    reps.onchange = () => queueEdit(() => setChainRepeats(project, i, Number(reps.value)));
+    wrap.append(sel, document.createTextNode('×'), reps,
+      mkBtn('↑', 'move earlier', () => queueEdit(() => moveChainEntry(project, i, -1))),
+      mkBtn('↓', 'move later', () => queueEdit(() => moveChainEntry(project, i, 1))),
+      mkBtn('✕', 'remove from chain', () => queueEdit(() => removeChainEntry(project, i))));
+    chainRow.append(wrap);
+  });
+  chainRow.append(mkBtn('+ entry', 'append a chain entry',
+    () => queueEdit(() => addChainEntry(project, project.sections[0].id))));
+  host.append(chainRow);
+
+  const secRow = document.createElement('div');
+  secRow.className = 'editor-row';
+  secRow.insertAdjacentHTML('beforeend', '<span class="elabel">sections</span>');
+  for (const sec of project.sections) {
+    const wrap = document.createElement('span');
+    wrap.className = 'chain-entry';
+    const name = document.createElement('input');
+    name.type = 'text'; name.value = sec.name; name.maxLength = 40;
+    name.setAttribute('aria-label', 'section name');
+    name.onchange = () => {
+      if (renameSection(project, sec.id, name.value)) { renderChain(); renderPatternBars(); touch(); }
+      else name.value = sec.name;
+    };
+    const bars = document.createElement('input');
+    bars.type = 'number'; bars.min = 1; bars.max = 16; bars.value = sec.bars;
+    bars.title = 'bars'; bars.setAttribute('aria-label', `${sec.name} bars`);
+    bars.onchange = () => queueEdit(() => setSectionBars(project, sec.id, Number(bars.value)));
+    wrap.append(name, bars, document.createTextNode('bars'));
+    secRow.append(wrap);
+  }
+  secRow.append(mkBtn('+ section', 'add a section (patterns default to pattern 1)',
+    () => queueEdit(() => addSection(project))));
+  host.append(secRow);
 }
 
 // ---------------------------------------------------------------- playhead
@@ -729,6 +826,7 @@ function drawPlayhead() {
       chip.classList.toggle('playing', Number(chip.dataset.entry) === pos.entryIndex));
     $('#position').textContent =
       `${pos.section.name} · repeat ${pos.repeatIndex + 1} · bar ${pos.barInSection + 1} · step ${pos.stepInBar + 1}`;
+    paintLcd(pos.section.name);
     for (const def of REGISTRY) {
       const els = unitEls[def.id];
       const { patternIndex, patternStep } = pos.units[def.id];
@@ -810,6 +908,128 @@ function replaceProject(next, label) {
 }
 $('#emptyBtn').onclick = () => replaceProject(createEmptyProject(), 'a new empty project');
 $('#resetBtn').onclick = () => replaceProject(createDemoProject(), 'the demo groove');
+
+// ------------------------------------------------------------- wav export
+// offline render of the whole chain through the same voices/events graph
+// as live playback — not a second implementation. tail allowance lets
+// the re-201 ring out after the last step.
+let rendering = false;
+async function exportWav() {
+  if (rendering) return;
+  rendering = true;
+  const btn = $('#wavBtn');
+  const label = btn.textContent;
+  btn.disabled = true;
+  try {
+    const sampleRate = 44100;
+    const duration = projectDurationSeconds(project);
+    const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 6;
+    comp.connect(ctx.destination);
+    const master = ctx.createGain();
+    master.gain.value = project.master;
+    master.connect(comp);
+    const units = {};
+    for (const def of REGISTRY) {
+      const gain = ctx.createGain();
+      const pan = ctx.createStereoPanner();
+      gain.connect(pan); pan.connect(master);
+      units[def.id] = { voice: createVoice(ctx, def, gain), gain, pan };
+      const m = project.units[def.id].mixer;
+      gain.gain.value = isAudible(project, def.id) ? m.gain : 0;
+      pan.pan.value = m.pan;
+    }
+    for (const def of REGISTRY) {
+      if (def.kind === 'fx') continue;
+      const send = ctx.createGain();
+      send.gain.value = isAudible(project, def.id) ? (project.units[def.id].mixer.send || 0) : 0;
+      units[def.id].pan.connect(send); send.connect(units.re201.voice.input);
+    }
+    const { totalSteps } = chainLayout(project);
+    const stepDur = stepDuration(project.bpm);
+    for (let step = 0; step < totalSteps; step++) {
+      const { position, events } = eventsAt(project, step);
+      const time = step * stepDur + swingDelay(position.stepInBar, project.swing, project.bpm);
+      const mono = new Set();
+      for (const ev of events) {
+        const au = units[ev.unitId];
+        if (ev.kind === 'drum') au.voice.trigger(ev.voice, time, ev.params, ev.accent);
+        else if (ev.kind === 'fx') au.voice.applyStepParams(ev.params, time);
+        else { au.voice.noteOn(ev, time, stepDur); mono.add(ev.unitId); }
+      }
+      for (const def of REGISTRY) {
+        if (def.kind !== 'mono' || mono.has(def.id)) continue;
+        const { pattern, patternStep } = position.units[def.id];
+        units[def.id].voice.applyStepParams(
+          resolvedParams(project, def.id, pattern, patternStep), time);
+      }
+    }
+    // indeterminate progress with elapsed time (suspend checkpoints
+    // stall in some headless/background contexts; honesty over %)
+    const t0 = Date.now();
+    btn.textContent = 'rendering…';
+    const ticker = setInterval(() => {
+      btn.textContent = `rendering… ${Math.round((Date.now() - t0) / 1000)}s`;
+    }, 1000);
+    let buffer;
+    try { buffer = await ctx.startRendering(); }
+    finally { clearInterval(ticker); }
+    const wav = encodeWav({
+      sampleRate,
+      channels: [buffer.getChannelData(0), buffer.getChannelData(1)],
+    });
+    const blob = new Blob([wav], { type: 'audio/wav' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${project.name.replace(/[^\w-]+/g, '-').toLowerCase()}.wav`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    $('#saveState').textContent =
+      `exported wav: ${duration.toFixed(1)}s incl. ${WAV_TAIL_SECONDS}s echo tail`;
+  } catch (err) {
+    $('#saveState').textContent = `wav export failed: ${err.message}`;
+  } finally {
+    rendering = false;
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+$('#wavBtn').onclick = exportWav;
+
+$('#projectName').onchange = (e) => {
+  const name = e.target.value.trim().slice(0, 80);
+  if (name) { project.name = name; touch(); }
+  e.target.value = project.name;
+};
+
+// --------------------------------------------------------------- keyboard
+// space play/stop · [ ] section jump · l loop · r rec auto ·
+// 1-9 mute units in rack order · shift+1-9 solo. never while typing,
+// never with modifier keys (browser shortcuts stay the browser's).
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t.matches?.('input, textarea, select, [contenteditable]')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    playing ? stop() : play();
+  } else if (e.key === '[' || e.key === ']') {
+    const n = project.chain.length;
+    const next = ((currentEntryIndex + (e.key === ']' ? 1 : -1)) % n + n) % n;
+    if (playing) { pendingJumpEntry = next; renderChain(); }
+    else { currentEntryIndex = next; renderChain(); renderPatternBars(); }
+  } else if (e.key === 'l') $('#loopBtn').click();
+  else if (e.key === 'r') $('#recBtn').click();
+  else if (/^[1-9]$/.test(e.key) || /^[!@#$%^&*(]$/.test(e.key)) {
+    const idx = '123456789!@#$%^&*('.indexOf(e.key) % 9;
+    const def = REGISTRY[idx];
+    if (!def) return;
+    const key = e.shiftKey ? 'solo' : 'mute';
+    project.units[def.id].mixer[key] = !project.units[def.id].mixer[key];
+    applyAllMixer(); renderAll(); touch();
+  }
+});
 
 loadAutosave().then((restored) => {
   renderAll();

@@ -377,6 +377,11 @@ function polyD50(ctx, out) {
       const preset = p.preset || 'glass pad';
       const gate = event.gateSteps * stepDur;
       const peak = (event.accent ? 0.5 : 0.38) / Math.sqrt(event.notes.length);
+      // one shared tvf per chord (per-note tvfs made offline renders crawl)
+      const tvf = ctx.createBiquadFilter();
+      tvf.type = 'lowpass'; tvf.Q.value = p.resonance;
+      tvf.frequency.setValueAtTime(Math.min(16000, p.cutoff * 2.2), time);
+      tvf.frequency.exponentialRampToValueAtTime(Math.max(120, p.cutoff), time + 0.5);
       for (const note of event.notes) {
         const freq = midiToFreq(note);
         const amp = ctx.createGain();
@@ -387,11 +392,6 @@ function polyD50(ctx, out) {
         amp.gain.setTargetAtTime(sustain, time + atk, preset === 'pseudo-piano' ? 0.25 : 0.6);
         amp.gain.setTargetAtTime(0.0001, time + gate, Math.max(0.03, p.release / 3));
         amp.connect(out); active.add(amp);
-        // tvf
-        const tvf = ctx.createBiquadFilter();
-        tvf.type = 'lowpass'; tvf.Q.value = p.resonance;
-        tvf.frequency.setValueAtTime(Math.min(16000, p.cutoff * 2.2), time);
-        tvf.frequency.exponentialRampToValueAtTime(Math.max(120, p.cutoff), time + 0.5);
         tvf.connect(amp);
         // sustained partials: two detuned saws + a sine octave
         for (const det of [-(p.detune || 0), p.detune || 0]) {
@@ -459,45 +459,43 @@ function polyVP330(ctx, out) {
       const gate = event.gateSteps * stepDur;
       const peak = (event.accent ? 0.42 : 0.33) / Math.sqrt(event.notes.length);
       const formants = VOWELS[p.vowel] || VOWELS.a;
+      // one amp + shared formant/string filters per chord, not per note:
+      // per-note filter banks made offline wav renders crawl
+      const amp = ctx.createGain();
+      amp.gain.setValueAtTime(0.0001, time);
+      amp.gain.linearRampToValueAtTime(peak * Math.sqrt(event.notes.length) / 2, time + Math.max(0.01, p.attack));
+      amp.gain.setTargetAtTime(0.0001, time + gate, Math.max(0.03, p.release / 3));
+      const dry = ctx.createGain(); dry.gain.value = 1 - 0.6 * (p.ensemble ?? 0.7);
+      const wetSend = ctx.createGain(); wetSend.gain.value = 0.6 * (p.ensemble ?? 0.7) + 0.2;
+      amp.connect(dry); dry.connect(out);
+      amp.connect(wetSend); wetSend.connect(chorusIn);
+      active.add(amp);
+      setTimeout(() => active.delete(amp), (gate + p.release + 1) * 1000);
+      const choirGain = ctx.createGain(); choirGain.gain.value = p.balance ?? 0.65;
+      choirGain.connect(amp);
+      const formantFilters = formants.map((f, i) => {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 6 - i;
+        const bg = ctx.createGain(); bg.gain.value = [1, 0.6, 0.3][i];
+        bp.connect(bg); bg.connect(choirGain);
+        return bp;
+      });
+      const strings = ctx.createBiquadFilter();
+      strings.type = 'lowpass';
+      strings.frequency.value = 900 + 3200 * (p.tone ?? 0.6);
+      const stringGain = ctx.createGain(); stringGain.gain.value = 1 - (p.balance ?? 0.65);
+      strings.connect(stringGain); stringGain.connect(amp);
       for (const note of event.notes) {
         const freq = midiToFreq(note);
-        const amp = ctx.createGain();
-        amp.gain.setValueAtTime(0.0001, time);
-        amp.gain.linearRampToValueAtTime(peak, time + Math.max(0.01, p.attack));
-        amp.gain.setTargetAtTime(0.0001, time + gate, Math.max(0.03, p.release / 3));
-        // ensemble amount = how much goes through the chorus vs dry out
-        const dry = ctx.createGain(); dry.gain.value = 1 - 0.6 * (p.ensemble ?? 0.7);
-        const wetSend = ctx.createGain(); wetSend.gain.value = 0.6 * (p.ensemble ?? 0.7) + 0.2;
-        amp.connect(dry); dry.connect(out);
-        amp.connect(wetSend); wetSend.connect(chorusIn);
-        active.add(amp);
-        // choir path: formant bandpasses
-        const choirGain = ctx.createGain(); choirGain.gain.value = p.balance ?? 0.65;
-        choirGain.connect(amp);
-        formants.forEach((f, i) => {
-          const bp = ctx.createBiquadFilter();
-          bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 6 - i;
-          const bg = ctx.createGain(); bg.gain.value = [1, 0.6, 0.3][i];
-          bp.connect(bg); bg.connect(choirGain);
-          choirGain._inputs = choirGain._inputs || [];
-          choirGain._inputs.push(bp);
-        });
-        // string path: plain lowpass
-        const strings = ctx.createBiquadFilter();
-        strings.type = 'lowpass';
-        strings.frequency.value = 900 + 3200 * (p.tone ?? 0.6);
-        const stringGain = ctx.createGain(); stringGain.gain.value = 1 - (p.balance ?? 0.65);
-        strings.connect(stringGain); stringGain.connect(amp);
         for (const det of [-9, 0, 9]) {
           const osc = ctx.createOscillator();
           osc.type = 'sawtooth'; osc.frequency.value = freq; osc.detune.value = det;
           const og = ctx.createGain(); og.gain.value = 0.22;
           osc.connect(og);
           og.connect(strings);
-          for (const bp of choirGain._inputs) og.connect(bp);
+          for (const bp of formantFilters) og.connect(bp);
           osc.start(time); osc.stop(time + gate + p.release + 0.5);
         }
-        setTimeout(() => active.delete(amp), (gate + p.release + 1) * 1000);
       }
     },
     allNotesOff(time) {
