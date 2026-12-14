@@ -262,27 +262,219 @@
     .unit-head h2 { font-size: 19px; }
     input[type=range] { width: 70px; height: 44px; }
   }
+
+  /* ------------------------------------------------ tactile pass
+     oz: "it feels like im using a web app. not like im interacting
+     with synthesizers." so the controls themselves became hardware:
+     rotary knobs (drag/wheel/shift-fine/dblclick-reset), press-travel
+     step buttons with leds + paint-drag, chunky illuminated switches,
+     button banks, big start/stop. no native sliders/selects on any
+     faceplate; file actions live on the back panel strip. */
+  .tlabel { color:var(--muted); font-size:12px; }
+  #playBtn {
+    font-size:19px; font-weight:700; letter-spacing:.08em; padding:14px 30px;
+    border-radius:8px; color:#1c1a14; border:2px solid #000;
+    background:linear-gradient(180deg,#ffd98a,#ffb347 55%,#e08f2a);
+    box-shadow:0 5px 0 #7a4d12, 0 8px 16px #00000088, inset 0 1px 0 #ffffffcc;
+    transition:transform .04s, box-shadow .04s;
+  }
+  #playBtn:active { transform:translateY(4px); box-shadow:0 1px 0 #7a4d12, 0 3px 8px #00000088, inset 0 1px 0 #ffffffcc; }
+  #playBtn.playing {
+    background:linear-gradient(180deg,#ff7a6a,#e0342b 55%,#b3241c); color:#fff;
+    box-shadow:0 5px 0 #5f130e, 0 8px 16px #00000088, inset 0 1px 0 #ffffff88, 0 0 18px #e0342b66;
+  }
+  #playBtn.playing:active { box-shadow:0 1px 0 #5f130e, 0 3px 8px #00000088; }
+
+  /* chunky illuminated switches with throw */
+  .switch-btn {
+    position:relative; padding:10px 14px 10px 34px; border-radius:7px; font-weight:700;
+    background:linear-gradient(180deg,#3a3942,#26252c); border:1px solid #000;
+    box-shadow:0 3px 0 #111, 0 5px 10px #00000066, inset 0 1px 0 #ffffff33;
+    transition:transform .04s, box-shadow .04s;
+  }
+  .switch-btn::before { /* track */
+    content:""; position:absolute; left:8px; top:50%; width:18px; height:10px;
+    transform:translateY(-50%); border-radius:5px; background:#111;
+    box-shadow:inset 0 1px 3px #000, 0 1px 0 #ffffff22;
+  }
+  .switch-btn::after { /* thumb */
+    content:""; position:absolute; left:9px; top:50%; width:8px; height:8px;
+    transform:translate(0,-50%); border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#fff,#9a958a 70%);
+    box-shadow:0 1px 3px #000; transition:transform .08s;
+  }
+  .switch-btn.on { color:#1c1a14; background:linear-gradient(180deg,#ffd98a,#ffb347); }
+  .switch-btn.on::after { transform:translate(9px,-50%); background:radial-gradient(circle at 35% 30%,#fff,#ffb347 70%); box-shadow:0 0 8px #ffb347; }
+  .switch-btn:active { transform:translateY(2px); box-shadow:0 1px 0 #111, 0 2px 6px #00000066; }
+  .switch-btn.rec.on { background:linear-gradient(180deg,#ff8a7a,#e0342b); color:#fff; }
+  .switch-btn.rec.on::after { background:radial-gradient(circle at 35% 30%,#fff,#ff3b2e 70%); box-shadow:0 0 10px #ff3b2e; }
+  .unit .switch-btn { background:linear-gradient(180deg,#00000022,#00000044); color:inherit; border-color:#00000077; }
+  .unit .switch-btn.on { background:linear-gradient(180deg,var(--u-accent),var(--u-accent)); color:#fff; }
+  .unit .switch-btn.mute.on { background:linear-gradient(180deg,#e0342b,#b3241c); }
+  .unit .switch-btn.solo.on { background:linear-gradient(180deg,#e8b93a,#c8922a); color:#1c1a14; }
+
+  /* bpm stepper + transport mini knobs */
+  .stepper { display:inline-flex; align-items:stretch; gap:0; }
+  .stepper button {
+    padding:6px 12px; border-radius:0; font-weight:700; font-size:16px;
+    background:linear-gradient(180deg,#3a3942,#26252c); border:1px solid #000;
+    box-shadow:0 3px 0 #111, inset 0 1px 0 #ffffff33;
+  }
+  .stepper button:first-child { border-radius:7px 0 0 7px; }
+  .stepper button:last-child { border-radius:0 7px 7px 0; }
+  .stepper button:active { transform:translateY(2px); box-shadow:0 1px 0 #111; }
+  .stepper-val, .bpm-val {
+    display:grid; place-items:center; min-width:44px; padding:4px 8px;
+    background:#0a1a0c; color:#5dff7a; border:1px solid #000;
+    font-weight:700; text-shadow:0 0 6px #5dff7a88;
+  }
+  .bpm-val { font-size:19px; min-width:58px; }
+  .transport-knobs { display:inline-flex; gap:12px; align-items:start; }
+  .mini-knob-wrap { display:grid; justify-items:center; gap:2px; width:52px; }
+  .mini-knob-wrap .klabel { font-size:10px; opacity:.75; text-align:center; }
+  .mini-knob-wrap .kval { font-size:10px; font-weight:700; }
+  .knob.mini { width:36px; height:36px; }
+  .knob.mini::after { top:3px; height:11px; transform-origin:50% 15px; }
+  .mixer { align-items:start; }
+  .mixer .switch-btn { margin-top:4px; }
+
+  /* knob turning readout: value lights up like a display */
+  .knob { cursor:grab; }
+  .knob.turning { cursor:grabbing; border-color:var(--u-accent, var(--accent)); }
+  .knob-wrap.turning .kval, .mini-knob-wrap.turning .kval {
+    background:#0a1a0c; color:#5dff7a; border-radius:3px; padding:1px 7px;
+    text-shadow:0 0 6px #5dff7a88; box-shadow:inset 0 1px 3px #000;
+  }
+  .face-readout {
+    font-size:11px; font-weight:700; letter-spacing:.04em; opacity:.85;
+    background:#00000033; border:1px inset #00000055; border-radius:3px;
+    padding:2px 8px; min-width:96px; text-align:center;
+  }
+  .face-readout:empty { display:none; }
+
+  /* section bank: one lit, + section unmissable */
+  .section-chip {
+    padding:10px 14px; border-radius:7px; font-weight:700;
+    background:linear-gradient(180deg,#3a3942,#26252c); border:1px solid #000;
+    box-shadow:0 3px 0 #111, inset 0 1px 0 #ffffff33;
+  }
+  .section-chip:active { transform:translateY(2px); box-shadow:0 1px 0 #111; }
+  .section-chip.playing {
+    outline:none; color:#1c1a14;
+    background:linear-gradient(180deg,#ffd98a,#ffb347);
+    box-shadow:0 3px 0 #7a4d12, 0 0 14px #ffb34777, inset 0 1px 0 #ffffffcc;
+  }
+  .add-section-btn {
+    padding:10px 16px; border-radius:7px; font-weight:700; font-size:15px;
+    color:#ffb347; background:#2c2417; border:2px dashed #ffb347;
+    box-shadow:0 3px 0 #111;
+  }
+  .add-section-btn:hover { background:#3a2f1a; border-color:#ffd98a; color:#ffd98a; }
+  .add-section-btn:active { transform:translateY(2px); box-shadow:0 1px 0 #111; }
+  .add-section-btn.dup { font-size:13px; border-style:solid; border-width:1px; color:var(--ink); background:linear-gradient(180deg,#3a3942,#26252c); }
+
+  /* back panel: file/project utility, clearly not a faceplate */
+  .utility {
+    flex-basis:100%; border-top:1px dashed var(--line); padding-top:8px;
+    opacity:.92;
+  }
+  .utility .tlabel { text-transform:uppercase; letter-spacing:.12em; font-size:10px; }
+
+  /* step buttons: physical press, led in the button, paint-drag */
+  .step {
+    touch-action:none; user-select:none; -webkit-user-select:none;
+    box-shadow:0 3px 0 #00000077, inset 0 1px 0 #ffffff44, inset 0 -2px 3px #00000044;
+    transition:transform .03s, box-shadow .03s;
+  }
+  .step::before {
+    content:""; position:absolute; top:3px; left:50%; transform:translateX(-50%);
+    width:6px; height:6px; border-radius:50%; background:#00000066;
+    box-shadow:inset 0 1px 2px #000000aa; pointer-events:none;
+  }
+  .step.on::before, .step.accent::before {
+    background:var(--u-led); box-shadow:0 0 8px 1px var(--u-led), inset 0 0 2px #ffffffcc;
+  }
+  .step:active {
+    transform:translateY(3px);
+    box-shadow:0 0 0 #00000077, inset 0 2px 5px #00000088;
+  }
+  .step.playhead { outline:2px solid #fff; outline-offset:-2px; filter:brightness(1.5); }
+  .step.playhead::before { background:#fff; box-shadow:0 0 10px 2px #fff; }
+
+  /* faceplate buttons: chunky, press travel, one lit in banks */
+  .pattern-bar button, .step-editor button, .automation button, .enum-wrap button {
+    border-radius:6px; font-weight:700; padding:8px 12px;
+    box-shadow:0 3px 0 #00000077, inset 0 1px 0 #ffffff44;
+    transition:transform .03s, box-shadow .03s;
+  }
+  .pattern-bar button:active, .step-editor button:active,
+  .automation button:active, .enum-wrap button:active {
+    transform:translateY(3px); box-shadow:0 0 0 #00000077, inset 0 2px 5px #00000066;
+  }
+  .len-bank { display:inline-flex; }
+  .len-bank button { border-radius:0; padding:8px 11px; }
+  .len-bank button:first-child { border-radius:6px 0 0 6px; }
+  .len-bank button:last-child { border-radius:0 6px 6px 0; }
+  .param-cycle { font-weight:700; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .step, .switch-btn, .switch-btn::after, #playBtn { transition:none; }
+  }
+  @media (max-width:640px) {
+    #playBtn { padding:14px 22px; flex:1 1 auto; }
+    .transport-main { flex-basis:100%; }
+    .transport-main .switch-btn { flex:1 1 auto; }
+    .knob.mini { width:44px; height:44px; }
+    .knob.mini::after { transform-origin:50% 19px; }
+    .mini-knob-wrap { width:56px; }
+    .stepper button { min-height:44px; min-width:44px; }
+    .add-section-btn { min-height:48px; flex:1 1 auto; }
+    .section-chip { min-height:48px; }
+    .face-readout { min-width:0; }
+  }
+
+  #backPanel {
+    max-width:980px; margin:0 auto; padding:8px 12px 0;
+    display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center;
+  }
+  @media (min-width:1100px) { #backPanel { max-width:1560px; padding-left:16px; padding-right:16px; } }
+  .utility { border-top:none; padding-top:0; flex-basis:auto; }
+  #chainDetails { flex-basis:100%; }
+  .mixer .switch-btn { padding:10px 14px 10px 34px; }
+  .transport-knobs { --u-accent:#ffb347; --u-panel:#3a3942; }
+  .transport-knobs .knob { border-color:#000; }
+
+  @media (max-width:640px) {
+    .transport-main .switch-btn { flex:1 1 38%; padding-left:30px; }
+    #playBtn { flex:1 1 100%; }
+    .section-chip { padding:8px 10px; min-height:44px; }
+    .add-section-btn { flex:1 1 38%; min-height:48px; }
+  }
 </style>
 </head>
 <body>
 <header id="transport">
   <h1>the rack <small>— roland in the deep, slice 4</small></h1>
-  <div class="tgroup">
-    <button id="playBtn" aria-label="play or stop">▶ play</button>
-    <button id="loopBtn" title="loop the current section">loop section</button>
-    <button id="recBtn" title="arm automation recording: knob moves write breakpoints into the playing pattern">○ rec auto</button>
+  <div class="tgroup transport-main">
+    <button id="playBtn" aria-label="play or stop">▶ start</button>
+    <button id="loopBtn" class="switch-btn" aria-pressed="false" title="loop the current section">loop section</button>
+    <button id="recBtn" class="switch-btn rec" aria-pressed="false" title="arm automation recording: knob moves write breakpoints into the playing pattern">rec auto</button>
   </div>
-  <div class="tgroup">
-    <label for="bpm">bpm</label>
-    <input id="bpm" type="number" min="40" max="240" step="1">
-    <label for="swing">swing</label>
-    <input id="swing" type="range" min="0" max="0.75" step="0.01">
-    <label for="master">master</label>
-    <input id="master" type="range" min="0" max="1" step="0.01">
+  <div class="tgroup tempo">
+    <span class="tlabel">bpm</span>
+    <span class="stepper bpm-stepper">
+      <button id="bpmDown" aria-label="bpm down" title="bpm down (double-click: -10)">−</button>
+      <span id="bpmVal" class="bpm-val">120</span>
+      <button id="bpmUp" aria-label="bpm up" title="bpm up (double-click: +10)">+</button>
+    </span>
+    <span id="transportKnobs" class="transport-knobs"></span>
   </div>
   <div class="tgroup" id="chain" aria-label="section chain"></div>
   <div id="position">stopped</div>
-  <div class="tgroup">
+</header>
+<div id="backPanel">
+  <div class="tgroup utility">
+    <span class="tlabel">back panel</span>
     <input id="projectName" type="text" maxlength="80" aria-label="project name" title="project name">
     <button id="wavBtn" title="render the whole chain to a wav file">export wav</button>
     <button id="exportBtn">export json</button>
@@ -295,7 +487,7 @@
     <summary>sections / chain</summary>
     <div id="chainEditor"></div>
   </details>
-</header>
+</div>
 
 <main id="rack"></main>
 
@@ -305,7 +497,10 @@
   drum steps cycle off → on → accent. mono steps: tap to select, drag vertically to change pitch.
   chord steps (d-50 / vp-330): tap to select, tap again for gate, editor cycles chord type and length.
   every strip has an echo send into the re-201. arm ○ rec auto and knob moves record into the playing pattern.
-  pattern and section switches land on the next bar; mutes and knobs are immediate. stop means silence.
+  knobs turn by dragging (up/down or sideways), wheel adjusts, shift is fine, double-click resets.
+drag across drum steps to paint them; drag sideways across note steps to paint gates.
++ section in the chain strip adds a section and makes it the edit target.
+pattern and section switches land on the next bar; mutes and knobs are immediate. stop means silence.
   new empty project starts blank; restore demo brings the factory groove back; both ask before
   overwriting a project you have edited (export json keeps a copy forever).
   the demo groove is original; the cover gets orchestrated here in a later slice, privately.</p>

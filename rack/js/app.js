@@ -7,7 +7,7 @@ import {
   PATTERN_LENGTHS, STEPS_PER_BAR, chainLayout, resolvePosition, eventsAt,
   isAudible, stepDuration, swingDelay, serializeProject, deserializeProject,
   resolvedParams, recordAutomation, CHORD_TYPES, createEmptyProject,
-  addSection, renameSection, setSectionBars, addChainEntry, removeChainEntry,
+  addSection, duplicateSection, renameSection, setSectionBars, addChainEntry, removeChainEntry,
   moveChainEntry, setChainRepeats, setChainEntrySection,
   encodeWav, projectDurationSeconds, WAV_TAIL_SECONDS,
 } from './core.js';
@@ -39,6 +39,7 @@ let pendingJumpEntry = null;       // bar-quantized section jump
 let pendingAssignments = [];       // bar-quantized pattern assignments
 let pendingEdits = [];             // bar-quantized chain/section edits
 let loopSection = false;
+let editEntryIndex = null; // chain entry being edited (pattern assignment target)
 let recAuto = false; // automation record arm (knob moves write breakpoints)
 const scheduled = [];              // {time, position} for the playhead
 
@@ -183,7 +184,7 @@ function stop() {
     masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
   }
   scheduled.length = 0;
-  $('#playBtn').textContent = '▶ play';
+  $('#playBtn').textContent = '▶ start';
   $('#playBtn').classList.remove('playing');
   document.body.classList.remove('playing');
   $('#position').textContent = 'stopped';
@@ -237,7 +238,24 @@ const unitEls = {}; // id -> {root, grid, patternBar, lane, led, stepCells...}
 
 function currentSectionId() {
   const { entries } = chainLayout(project);
-  return entries[playing ? currentEntryIndex : 0].sectionId;
+  const i = editEntryIndex ?? (playing ? currentEntryIndex : 0);
+  return entries[Math.min(i, entries.length - 1)].sectionId;
+}
+
+// + section / duplicate: appends to the END of the chain, so it is safe
+// to apply immediately even while playing (nothing already scheduled
+// moves); playback continues and the new section becomes the edit target.
+function appendSection(section) {
+  project.chain.push({ sectionId: section.id, repeats: 1 });
+  editEntryIndex = project.chain.length - 1;
+  if (!playing) currentEntryIndex = editEntryIndex;
+  renderChain(); renderChainEditor(); renderPatternBars(); touch();
+  $('#position').textContent = `editing ${section.name} — added to chain`;
+}
+const addSectionToChain = () => appendSection(addSection(project));
+function duplicateCurrentSection() {
+  const dup = duplicateSection(project, currentSectionId());
+  if (dup) appendSection(dup);
 }
 
 function renderChain() {
@@ -252,34 +270,108 @@ function renderChain() {
     btn.textContent = `${section.name} ×${c.repeats}`;
     btn.title = 'jump here on the next bar';
     btn.onclick = () => {
+      editEntryIndex = i;
       if (!playing) { currentEntryIndex = i; renderChain(); renderPatternBars(); return; }
       pendingJumpEntry = i;
-      renderChain();
+      renderChain(); renderPatternBars();
     };
     chain.append(btn);
   });
+  // unmissable: adding a section lives in the chain strip itself,
+  // not buried in the editor panel (oz couldn't find it — our failure)
+  const add = document.createElement('button');
+  add.id = 'addSectionBtn';
+  add.className = 'add-section-btn';
+  add.textContent = '+ section';
+  add.title = 'add a new section to the end of the chain and edit it';
+  add.onclick = addSectionToChain;
+  const dup = document.createElement('button');
+  dup.id = 'dupSectionBtn';
+  dup.className = 'add-section-btn dup';
+  dup.textContent = 'duplicate section';
+  dup.title = 'copy the section being edited and append it to the chain';
+  dup.onclick = duplicateCurrentSection;
+  chain.append(add, dup);
 }
+
+// rotary control: drag vertically OR horizontally to turn, wheel
+// adjusts, shift = fine, double-click/tap resets to default. this is
+// the only continuous control on the faceplates — no native sliders.
+function makeRotary(el, { min, max, get, set, def, log = false, onTurn }) {
+  const toNorm = (v) => log
+    ? (Math.log(v) - Math.log(min)) / (Math.log(max) - Math.log(min))
+    : (v - min) / (max - min);
+  const fromNorm = (n) => log
+    ? Math.exp(Math.log(min) + n * (Math.log(max) - Math.log(min)))
+    : min + n * (max - min);
+  const clamp01 = (n) => Math.min(1, Math.max(0, n));
+  const paint = () => {
+    el.style.setProperty('--rot', `${-135 + toNorm(get()) * 270}deg`);
+    el.setAttribute('aria-valuenow', String(Math.round(get() * 1000) / 1000));
+  };
+  const apply = (n) => { set(fromNorm(clamp01(n))); paint(); onTurn?.(); };
+  let lastX = null, lastY = null, lastTap = 0;
+  el.addEventListener('pointerdown', (e) => {
+    const now = performance.now();
+    if (now - lastTap < 350) { // double-tap resets (dblclick covers mouse)
+      set(def); paint(); onTurn?.();
+      lastTap = 0; lastX = lastY = null;
+      return;
+    }
+    lastTap = now;
+    lastX = e.clientX; lastY = e.clientY;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('turning');
+    el.closest('.knob-wrap, .mini-knob-wrap')?.classList.add('turning');
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (lastX == null) return;
+    const travel = (lastY - e.clientY) + (e.clientX - lastX);
+    lastX = e.clientX; lastY = e.clientY;
+    if (travel) apply(toNorm(get()) + travel / (e.shiftKey ? 900 : 170));
+  });
+  const release = () => {
+    lastX = lastY = null;
+    el.classList.remove('turning');
+    el.closest('.knob-wrap, .mini-knob-wrap')?.classList.remove('turning');
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('dblclick', () => { set(def); paint(); onTurn?.(); });
+  el.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    apply(toNorm(get()) - Math.sign(e.deltaY) * (e.shiftKey ? 0.004 : 0.04));
+  }, { passive: false });
+  el.addEventListener('keydown', (e) => {
+    const dir = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    apply(toNorm(get()) + dir * (e.shiftKey ? 0.004 : 0.03));
+  });
+  paint();
+  return paint;
+}
+
+const buzz = () => { try { navigator.vibrate?.(2); } catch { /* no haptics, fine */ } };
 
 function knob(unitId, p) {
   const wrap = document.createElement('div');
   wrap.className = 'knob-wrap';
   const log = p.min > 0 && p.max / p.min > 50;
-  const toNorm = (v) => log
-    ? (Math.log(v) - Math.log(p.min)) / (Math.log(p.max) - Math.log(p.min))
-    : (v - p.min) / (p.max - p.min);
-  const fromNorm = (n) => log
-    ? Math.exp(Math.log(p.min) + n * (Math.log(p.max) - Math.log(p.min)))
-    : p.min + n * (p.max - p.min);
   const fmt = (v) => p.max >= 100 ? String(Math.round(v)) : v.toFixed(2).replace(/0$/, '');
   wrap.innerHTML = `<div class="knob" tabindex="0" role="slider" aria-label="${p.label}"
-      aria-valuemin="${p.min}" aria-valuemax="${p.max}"></div>
+      aria-valuemin="${p.min}" aria-valuemax="${p.max}"
+      title="drag to turn · shift fine · double-click resets"></div>
     <div class="klabel">${p.label}</div><div class="kval"></div>`;
   const el = $('.knob', wrap), val = $('.kval', wrap);
-  const paint = () => {
+  const paintVal = (showReadout = false) => {
     const v = project.units[unitId].params[p.id];
-    el.style.setProperty('--rot', `${-135 + toNorm(v) * 270}deg`);
-    el.setAttribute('aria-valuenow', fmt(v));
     val.textContent = fmt(v) + (p.unit ? ` ${p.unit}` : '');
+    if (showReadout) {
+      const readout = unitEls[unitId]?.readout;
+      if (readout) readout.textContent = `${p.label} ${val.textContent}`;
+    }
   };
   const set = (v) => {
     const clamped = clampParam(unitId, p.id, v);
@@ -296,35 +388,33 @@ function knob(unitId, p) {
     }
     if (ctx && audioUnits[unitId].voice.setParam)
       audioUnits[unitId].voice.setParam(p.id, clamped, ctx.currentTime); // knob moves are immediate
-    paint(); touch();
+    paintVal(true); touch();
   };
-  let startY = null, startNorm = 0;
-  el.addEventListener('pointerdown', (e) => {
-    startY = e.clientY; startNorm = toNorm(project.units[unitId].params[p.id]);
-    el.setPointerCapture(e.pointerId);
+  const paint = makeRotary(el, {
+    min: p.min, max: p.max, log, def: p.default,
+    get: () => project.units[unitId].params[p.id], set,
   });
-  el.addEventListener('pointermove', (e) => {
-    if (startY == null) return;
-    const n = Math.min(1, Math.max(0, startNorm + (startY - e.clientY) / 140));
-    set(fromNorm(n));
+  paintVal();
+  wrap._paint = () => { paint(); paintVal(); };
+  return wrap;
+}
+
+// small rotary for mixer strips + transport (gain/pan/send/swing/master)
+function miniKnob(label, { min, max, get, set, def, fmt = (v) => v.toFixed(2) }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'mini-knob-wrap';
+  wrap.innerHTML = `<div class="knob mini" tabindex="0" role="slider" aria-label="${label}"
+      aria-valuemin="${min}" aria-valuemax="${max}"
+      title="drag to turn · shift fine · double-click resets"></div>
+    <div class="klabel">${label}</div><div class="kval"></div>`;
+  const el = $('.knob', wrap), val = $('.kval', wrap);
+  const paintVal = () => { val.textContent = fmt(get()); };
+  const paint = makeRotary(el, {
+    min, max, def, get,
+    set: (v) => { set(Math.min(max, Math.max(min, v))); paintVal(); },
   });
-  el.addEventListener('pointerup', () => { startY = null; });
-  el.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const n = Math.min(1, Math.max(0,
-      toNorm(project.units[unitId].params[p.id]) - Math.sign(e.deltaY) * 0.04));
-    set(fromNorm(n));
-  }, { passive: false });
-  el.addEventListener('keydown', (e) => {
-    const dir = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-    if (!dir) return;
-    e.preventDefault();
-    const n = Math.min(1, Math.max(0,
-      toNorm(project.units[unitId].params[p.id]) + dir * 0.03));
-    set(fromNorm(n));
-  });
-  paint();
-  wrap._paint = paint;
+  paintVal();
+  wrap._paint = () => { paint(); paintVal(); };
   return wrap;
 }
 
@@ -362,20 +452,22 @@ function renderPatternBars() {
       renderPatternBars(); touch();
     };
     bar.append(use);
-    const len = document.createElement('select');
-    len.setAttribute('aria-label', 'pattern length in steps');
+    const lenBank = document.createElement('span');
+    lenBank.className = 'len-bank';
+    lenBank.setAttribute('aria-label', 'pattern length in steps');
     for (const L of PATTERN_LENGTHS) {
-      const opt = document.createElement('option');
-      opt.value = L; opt.textContent = `${L} steps`;
-      if (project.units[def.id].patterns[editPattern[def.id]].length === L) opt.selected = true;
-      len.append(opt);
+      const b = document.createElement('button');
+      b.textContent = `${L}`;
+      b.title = `${L} steps`;
+      b.className = project.units[def.id].patterns[editPattern[def.id]].length === L ? 'on' : '';
+      b.onclick = () => {
+        const pats = project.units[def.id].patterns;
+        pats[editPattern[def.id]] = resizePattern(def.id, pats[editPattern[def.id]], L);
+        renderUnitBody(def.id); renderPatternBars(); touch();
+      };
+      lenBank.append(b);
     }
-    len.onchange = () => {
-      const pats = project.units[def.id].patterns;
-      pats[editPattern[def.id]] = resizePattern(def.id, pats[editPattern[def.id]], Number(len.value));
-      renderUnitBody(def.id); touch();
-    };
-    bar.append(len);
+    bar.append(lenBank);
   }
 }
 
@@ -384,19 +476,31 @@ function stepCell(unitId, pattern, index) {
   const btn = document.createElement('button');
   btn.className = 'step' + (index % 4 === 0 ? ' beat' : '');
   btn.dataset.step = index;
+  btn.dataset.unit = unitId;
+  btn.dataset.paint = 'gate';
   if (def.kind === 'mono') {
     const s = pattern.steps[index];
     if (s.gate) btn.classList.add(s.accent ? 'accent' : 'on');
     if (selectedStep[unitId] === index) btn.classList.add('selected');
     btn.innerHTML = (s.gate ? noteName(s.note) : '·') +
       (s.slide && s.gate ? '<span class="slide-mark">~</span>' : '');
-    let startY = null, startNote = s.note, dragged = false;
+    let startY = null, startX = null, startNote = s.note, dragged = false;
     btn.addEventListener('pointerdown', (e) => {
-      startY = e.clientY; startNote = pattern.steps[index].note ?? 45; dragged = false;
+      startY = e.clientY; startX = e.clientX;
+      startNote = pattern.steps[index].note ?? 45; dragged = false;
       btn.setPointerCapture(e.pointerId);
     });
     btn.addEventListener('pointermove', (e) => {
       if (startY == null) return;
+      // horizontal drag paints gates; vertical drag changes pitch
+      if (!dragged && Math.abs(e.clientX - startX) > 26 &&
+          Math.abs(e.clientX - startX) > Math.abs(e.clientY - startY)) {
+        dragged = true;
+        paint = { kind: 'gate', unitId, gate: true, visited: new Set() };
+        applyPaint(btn);
+        return;
+      }
+      if (paint) return;
       const semis = Math.round((startY - e.clientY) / 9);
       if (semis !== 0) {
         dragged = true;
@@ -408,7 +512,10 @@ function stepCell(unitId, pattern, index) {
     });
     btn.addEventListener('pointerup', () => {
       if (!dragged) {
-        if (selectedStep[unitId] === index) pattern.steps[index].gate = !pattern.steps[index].gate;
+        if (selectedStep[unitId] === index) {
+          pattern.steps[index].gate = !pattern.steps[index].gate;
+          buzz();
+        }
         selectedStep[unitId] = index;
         renderUnitBody(unitId); touch();
       }
@@ -417,6 +524,47 @@ function stepCell(unitId, pattern, index) {
   }
   return btn;
 }
+
+const chordLabel = (st) => noteName(st.root) + st.chord
+  .replace('maj7', '△7').replace('min7', 'm7').replace('min', 'm')
+  .replace('maj', '').replace('dom7', '7');
+
+// drag across steps to paint, like hardware sequencers. the first cell
+// decides the painted state; cells update in place (no re-render, so
+// the drag never loses its target).
+let paint = null;
+function applyPaint(cell) {
+  if (!paint || !cell || paint.visited.has(cell)) return;
+  paint.visited.add(cell);
+  const unitId = cell.dataset.unit;
+  const index = Number(cell.dataset.step);
+  const pattern = project.units[unitId].patterns[editPattern[unitId]];
+  if (paint.kind === 'drum') {
+    const st = pattern.steps[cell.dataset.voice][index];
+    st.on = paint.state.on; st.accent = paint.state.accent;
+    cell.className = 'step' + (index % 4 === 0 ? ' beat' : '') +
+      (st.on ? (st.accent ? ' accent' : ' on') : '');
+    cell.textContent = st.accent && st.on ? '!' : '';
+  } else {
+    const st = pattern.steps[index];
+    st.gate = paint.gate;
+    selectedStep[unitId] = index;
+    cell.classList.toggle('on', st.gate && !st.accent);
+    cell.classList.toggle('accent', st.gate && !!st.accent);
+    const label = st.root != null ? chordLabel(st) : noteName(st.note);
+    cell.childNodes[0].textContent = st.gate ? label : '·';
+  }
+  buzz();
+  touch();
+}
+document.addEventListener('pointermove', (e) => {
+  if (!paint) return;
+  applyPaint(document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-paint]'));
+});
+document.addEventListener('pointerup', () => {
+  if (paint) { const u = paint.unitId; paint = null; if (u) renderUnitBody(u); }
+});
+document.addEventListener('pointercancel', () => { paint = null; });
 
 function renderUnitBody(unitId) {
   const def = unitDef(unitId);
@@ -445,11 +593,24 @@ function renderUnitBody(unitId) {
             (s.on ? (s.accent ? ' accent' : ' on') : '');
           cell.textContent = s.accent && s.on ? '!' : '';
           cell.setAttribute('aria-label', `${v.label} step ${index + 1}`);
-          cell.onclick = () => { // off -> on -> accent -> off
+          cell.dataset.unit = unitId;
+          cell.dataset.voice = v.id;
+          cell.dataset.step = index;
+          cell.dataset.paint = 'drum';
+          const cycle = () => { // off -> on -> accent -> off
             if (!s.on) { s.on = true; s.accent = false; }
             else if (!s.accent) s.accent = true;
             else { s.on = false; s.accent = false; }
-            renderUnitBody(unitId); touch();
+          };
+          cell.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            cycle();
+            paint = { kind: 'drum', unitId, state: { on: s.on, accent: s.accent }, visited: new Set() };
+            applyPaint(cell);
+          });
+          cell.onclick = (e) => { // keyboard activation only; pointer handled above
+            if (e.detail !== 0) return;
+            cycle(); renderUnitBody(unitId); touch();
           };
           register(cell, index);
           steps.append(cell);
@@ -459,7 +620,7 @@ function renderUnitBody(unitId) {
       }
       els.grid.append(group);
     }
-    els.editor.innerHTML = '<span class="hint">tap: off → on → accent → off</span>';
+    els.editor.innerHTML = '<span class="hint">tap: off → on → accent → off · drag across steps to paint</span>';
   } else if (def.kind === 'fx') {
     els.grid.innerHTML = '<p class="hint" style="opacity:.65;margin:4px 0">send effect — no steps of its own. ' +
       'raise the echo send on other units; this unit\'s patterns are automation presets for the throws.</p>';
@@ -475,8 +636,33 @@ function renderUnitBody(unitId) {
         cell.className = 'step' + (i % 4 === 0 ? ' beat' : '') +
           (st.gate ? (st.accent ? ' accent' : ' on') : '') +
           (selectedStep[unitId] === index ? ' selected' : '');
-        cell.textContent = st.gate ? noteName(st.root) + st.chord.replace('maj7', '△7').replace('min7', 'm7').replace('min', 'm').replace('maj', '').replace('dom7', '7') : '·';
-        cell.onclick = () => {
+        cell.textContent = st.gate ? chordLabel(st) : '·';
+        cell.dataset.unit = unitId;
+        cell.dataset.step = index;
+        cell.dataset.paint = 'gate';
+        let downX = null, downY = null, painted = false;
+        cell.addEventListener('pointerdown', (e) => {
+          downX = e.clientX; downY = e.clientY; painted = false;
+          cell.setPointerCapture(e.pointerId);
+        });
+        cell.addEventListener('pointermove', (e) => {
+          if (downX == null || painted) return;
+          if (Math.abs(e.clientX - downX) > 26) {
+            painted = true;
+            paint = { kind: 'gate', unitId, gate: true, visited: new Set() };
+            applyPaint(cell);
+          }
+        });
+        cell.addEventListener('pointerup', () => {
+          if (downX != null && !painted) {
+            if (selectedStep[unitId] === index) { st.gate = !st.gate; buzz(); }
+            selectedStep[unitId] = index;
+            renderUnitBody(unitId); touch();
+          }
+          downX = null;
+        });
+        cell.onclick = (e) => {
+          if (e.detail !== 0) return;
           if (selectedStep[unitId] === index) st.gate = !st.gate;
           selectedStep[unitId] = index;
           renderUnitBody(unitId); touch();
@@ -561,15 +747,17 @@ function renderLane(unitId) {
   els.lane.append(head);
   if (!laneOpen[unitId]) return;
 
-  const sel = document.createElement('select');
+  const numeric = def.params.filter((x) => x.type === 'number');
+  const sel = document.createElement('button');
+  sel.className = 'param-cycle';
   sel.setAttribute('aria-label', 'automation parameter');
-  for (const p of def.params.filter((x) => x.type === 'number')) {
-    const opt = document.createElement('option');
-    opt.value = p.id; opt.textContent = p.label;
-    if (laneParam[unitId] === p.id) opt.selected = true;
-    sel.append(opt);
-  }
-  sel.onchange = () => { laneParam[unitId] = sel.value; renderLane(unitId); };
+  sel.textContent = `param: ${numeric.find((x) => x.id === laneParam[unitId])?.label} ▸`;
+  sel.title = 'tap to cycle automation parameter';
+  sel.onclick = () => {
+    const i = numeric.findIndex((x) => x.id === laneParam[unitId]);
+    laneParam[unitId] = numeric[(i + 1) % numeric.length].id;
+    renderLane(unitId);
+  };
   head.append(sel);
   const clear = document.createElement('button');
   clear.textContent = 'clear lane';
@@ -640,6 +828,7 @@ function renderUnit(def) {
       <span class="led"></span><h2>${def.label}</h2>
       <span class="kind">${{ mono: 'mono seq', drum: 'drum', poly: 'poly', fx: 'send fx' }[def.kind]}</span>
       <span class="tagline">${def.tagline}</span>
+      <span class="face-readout" aria-hidden="true"></span>
       ${def.id === 'd50' ? '<span class="lcd" aria-hidden="true"></span>' : ''}
       ${def.id === 're201' ? '<span class="reels" aria-hidden="true"><span class="reel"></span><span class="reel"></span></span>' : ''}
     </div>
@@ -652,30 +841,34 @@ function renderUnit(def) {
   const els = {
     root, led: $('.led', root), grid: $('.grid', root),
     patternBar: $('.pattern-bar', root), editor: $('.step-editor', root),
-    lane: $('.automation', root), stepCells: {}, laneCells: {},
+    lane: $('.automation', root), readout: $('.face-readout', root),
+    stepCells: {}, laneCells: {},
   };
   unitEls[def.id] = els;
 
   // mixer: gain / pan / mute / solo, all immediate
   const mixer = $('.mixer', root);
   const m = project.units[def.id].mixer;
-  mixer.innerHTML = `
-    <label>gain <input type="range" min="0" max="1.5" step="0.01" value="${m.gain}" data-mix="gain"></label>
-    <label>pan <input type="range" min="-1" max="1" step="0.01" value="${m.pan}" data-mix="pan"></label>
-    ${def.kind === 'fx' ? '' : `<label>echo send <input type="range" min="0" max="1" step="0.01" value="${m.send || 0}" data-mix="send"></label>`}`;
-  for (const input of mixer.querySelectorAll('input')) {
-    input.oninput = () => {
-      project.units[def.id].mixer[input.dataset.mix] = Number(input.value);
-      applyMixer(def.id); touch();
-    };
-  }
+  const mixKnob = (label, key, min, max, deflt, fmt) => miniKnob(label, {
+    min, max, def: deflt, fmt,
+    get: () => project.units[def.id].mixer[key] || 0,
+    set: (v) => { project.units[def.id].mixer[key] = v; applyMixer(def.id); touch(); },
+  });
+  mixer.append(
+    mixKnob('gain', 'gain', 0, 1.5, 0.8),
+    mixKnob('pan', 'pan', -1, 1, 0, (v) => v === 0 ? 'c' : (v < 0 ? `l${Math.round(-v * 10)}` : `r${Math.round(v * 10)}`)),
+  );
+  if (def.kind !== 'fx') mixer.append(mixKnob('echo send', 'send', 0, 1, 0));
   for (const key of ['mute', 'solo']) {
     const btn = document.createElement('button');
     btn.textContent = key;
-    btn.className = m[key] ? 'on' : '';
+    btn.className = `switch-btn ${key}` + (m[key] ? ' on' : '');
+    btn.setAttribute('aria-pressed', String(!!m[key]));
     btn.onclick = () => {
       project.units[def.id].mixer[key] = !project.units[def.id].mixer[key];
-      btn.className = project.units[def.id].mixer[key] ? 'on' : '';
+      btn.classList.toggle('on', project.units[def.id].mixer[key]);
+      btn.setAttribute('aria-pressed', String(project.units[def.id].mixer[key]));
+      buzz();
       applyAllMixer(); touch(); // solo affects everyone
     };
     mixer.append(btn);
@@ -709,9 +902,9 @@ function renderUnit(def) {
 
 function renderAll() {
   $('#projectName').value = project.name;
-  $('#bpm').value = project.bpm;
-  $('#swing').value = project.swing;
-  $('#master').value = project.master;
+  paintBpm();
+  swingKnob._paint();
+  masterKnob._paint();
   const rack = $('#rack');
   rack.innerHTML = '';
   for (const def of REGISTRY) rack.append(renderUnit(def));
@@ -735,6 +928,8 @@ function queueEdit(fn) {
   const apply = () => {
     fn();
     currentEntryIndex = Math.min(currentEntryIndex, project.chain.length - 1);
+    if (editEntryIndex != null)
+      editEntryIndex = Math.min(editEntryIndex, project.chain.length - 1);
     renderChain(); renderChainEditor(); renderPatternBars(); touch();
   };
   if (playing) pendingEdits.push(apply);
@@ -756,20 +951,21 @@ function renderChainEditor() {
   project.chain.forEach((entry, i) => {
     const wrap = document.createElement('span');
     wrap.className = 'chain-entry';
-    const sel = document.createElement('select');
+    const secName = project.sections.find((x) => x.id === entry.sectionId)?.name || '?';
+    const sel = mkBtn(`${secName} ▸`, 'tap to cycle section', () => queueEdit(() => {
+      const idx = project.sections.findIndex((x) => x.id === entry.sectionId);
+      setChainEntrySection(project, i, project.sections[(idx + 1) % project.sections.length].id);
+    }));
+    sel.className = 'param-cycle';
     sel.setAttribute('aria-label', `chain entry ${i + 1} section`);
-    for (const sec of project.sections) {
-      const opt = document.createElement('option');
-      opt.value = sec.id; opt.textContent = sec.name;
-      if (sec.id === entry.sectionId) opt.selected = true;
-      sel.append(opt);
-    }
-    sel.onchange = () => queueEdit(() => setChainEntrySection(project, i, sel.value));
-    const reps = document.createElement('input');
-    reps.type = 'number'; reps.min = 1; reps.max = 64; reps.value = entry.repeats;
-    reps.title = 'repeats'; reps.setAttribute('aria-label', `chain entry ${i + 1} repeats`);
-    reps.onchange = () => queueEdit(() => setChainRepeats(project, i, Number(reps.value)));
-    wrap.append(sel, document.createTextNode('×'), reps,
+    const reps = document.createElement('span');
+    reps.className = 'stepper';
+    reps.append(
+      mkBtn('−', 'fewer repeats', () => queueEdit(() => setChainRepeats(project, i, entry.repeats - 1))),
+      Object.assign(document.createElement('span'), { textContent: `×${entry.repeats}`, className: 'stepper-val' }),
+      mkBtn('+', 'more repeats', () => queueEdit(() => setChainRepeats(project, i, entry.repeats + 1))),
+    );
+    wrap.append(sel, reps,
       mkBtn('↑', 'move earlier', () => queueEdit(() => moveChainEntry(project, i, -1))),
       mkBtn('↓', 'move later', () => queueEdit(() => moveChainEntry(project, i, 1))),
       mkBtn('✕', 'remove from chain', () => queueEdit(() => removeChainEntry(project, i))));
@@ -792,15 +988,18 @@ function renderChainEditor() {
       if (renameSection(project, sec.id, name.value)) { renderChain(); renderPatternBars(); touch(); }
       else name.value = sec.name;
     };
-    const bars = document.createElement('input');
-    bars.type = 'number'; bars.min = 1; bars.max = 16; bars.value = sec.bars;
-    bars.title = 'bars'; bars.setAttribute('aria-label', `${sec.name} bars`);
-    bars.onchange = () => queueEdit(() => setSectionBars(project, sec.id, Number(bars.value)));
+    const bars = document.createElement('span');
+    bars.className = 'stepper';
+    bars.append(
+      mkBtn('−', 'fewer bars', () => queueEdit(() => setSectionBars(project, sec.id, sec.bars - 1))),
+      Object.assign(document.createElement('span'), { textContent: `${sec.bars}`, className: 'stepper-val' }),
+      mkBtn('+', 'more bars', () => queueEdit(() => setSectionBars(project, sec.id, sec.bars + 1))),
+    );
     wrap.append(name, bars, document.createTextNode('bars'));
     secRow.append(wrap);
   }
-  secRow.append(mkBtn('+ section', 'add a section (patterns default to pattern 1)',
-    () => queueEdit(() => addSection(project))));
+  secRow.append(mkBtn('+ section', 'add a section and append it to the chain',
+    addSectionToChain));
   host.append(secRow);
 }
 
@@ -849,25 +1048,42 @@ $('#playBtn').onclick = () => (playing ? stop() : play());
 $('#recBtn').onclick = (e) => {
   recAuto = !recAuto;
   e.currentTarget.classList.toggle('on', recAuto);
-  e.currentTarget.textContent = recAuto ? '● rec auto' : '○ rec auto';
+  e.currentTarget.setAttribute('aria-pressed', String(recAuto));
+  buzz();
 };
 $('#loopBtn').onclick = (e) => {
   loopSection = !loopSection;
   e.currentTarget.classList.toggle('on', loopSection);
+  e.currentTarget.setAttribute('aria-pressed', String(loopSection));
+  buzz();
 };
-$('#bpm').oninput = (e) => {
-  project.bpm = Math.min(240, Math.max(40, Number(e.target.value) || 120));
-  touch();
+const paintBpm = () => { $('#bpmVal').textContent = String(Math.round(project.bpm)); };
+const bumpBpm = (d) => {
+  project.bpm = Math.min(240, Math.max(40, Math.round(project.bpm) + d));
+  paintBpm(); touch();
 };
-$('#swing').oninput = (e) => { project.swing = Number(e.target.value); touch(); };
-$('#master').oninput = (e) => {
-  project.master = Number(e.target.value);
-  // while stopped the master stays down (stop means silence);
-  // play() restores it to the project level
-  if (masterGain && playing)
-    masterGain.gain.setTargetAtTime(project.master, ctx.currentTime, 0.02);
-  touch();
-};
+$('#bpmDown').onclick = () => bumpBpm(-1);
+$('#bpmUp').onclick = () => bumpBpm(1);
+$('#bpmDown').ondblclick = () => bumpBpm(-10);
+$('#bpmUp').ondblclick = () => bumpBpm(10);
+const swingKnob = miniKnob('swing', {
+  min: 0, max: 0.75, def: 0,
+  get: () => project.swing,
+  set: (v) => { project.swing = v; touch(); },
+});
+const masterKnob = miniKnob('master', {
+  min: 0, max: 1, def: 0.8,
+  get: () => project.master,
+  set: (v) => {
+    project.master = v;
+    // while stopped the master stays down (stop means silence);
+    // play() restores it to the project level
+    if (masterGain && playing)
+      masterGain.gain.setTargetAtTime(project.master, ctx.currentTime, 0.02);
+    touch();
+  },
+});
+$('#transportKnobs').append(swingKnob, masterKnob);
 $('#exportBtn').onclick = () => {
   const blob = new Blob([serializeProject(project)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -902,7 +1118,7 @@ function replaceProject(next, label) {
   if (playing) stop();
   project = next;
   for (const u of REGISTRY) { editPattern[u.id] = 0; selectedStep[u.id] = 0; }
-  currentEntryIndex = 0;
+  currentEntryIndex = 0; editEntryIndex = null;
   renderAll(); applyAllMixer(); touch();
   $('#saveState').textContent = `${label} loaded — autosaving to indexeddb`;
 }
@@ -1017,7 +1233,8 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === '[' || e.key === ']') {
     const n = project.chain.length;
     const next = ((currentEntryIndex + (e.key === ']' ? 1 : -1)) % n + n) % n;
-    if (playing) { pendingJumpEntry = next; renderChain(); }
+    editEntryIndex = next;
+    if (playing) { pendingJumpEntry = next; renderChain(); renderPatternBars(); }
     else { currentEntryIndex = next; renderChain(); renderPatternBars(); }
   } else if (e.key === 'l') $('#loopBtn').click();
   else if (e.key === 'r') $('#recBtn').click();
