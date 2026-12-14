@@ -123,3 +123,30 @@
   path so non-adele vocals can be measured.
 - tests 28/28. renders gitignored: v6-phrase-mix.mp3,
   creep-mashup-mix.mp3 (+ vocal wavs, mashup-recipe.json).
+
+## actual-vocal mashup (oz, Dec 13 21:21 CST)
+
+oz: "this might be more a thing for the ransom note thing. i want to do
+the mashup with the actual vocals and audio, like a regular mashup."
+built in roland for now as a self-contained module
+(roland/actual_mashup.py) so it can move to audio-ransom-note later;
+renders gitignored, corpus read by path.
+
+- measured: adele chorus 105.0bpm, creep chorus 91.75bpm (onset-flux
+  grid search; known creep ~92bpm confirmed). creep vocal rubberband
+  time-stretched x1.1444 onto her grid, formant-preserved pitch shift.
+- key: creep melody pitch-class histogram scored against adele chorus
+  chord tones (Cm Bb Ab): -4 semitones = 81.9% of melody frames on
+  chord tones, vs 60.9% unshifted, 75.8% at +1. theory agrees: creep's
+  G B C Cm loop becomes Eb G Ab Abm in her Cm. -4 chosen despite being
+  past the <=3 comfort zone because it is downward + formant-preserved
+  (deeper voice, not chipmunk) and consonance wins by a wide margin.
+- arrangement: adele instrumental 60-102s as bed, creep chorus cluster
+  (64.7-109.4s segment, first phrase onset 65.24s) placed one adele bar
+  in, bed ducked ~3db under vocal envelope, vocal staged as lead
+  (rms 1.25x bed over span), presence lift, fades, peak -0.7db,
+  mean -16.7db, 42s. renders/creep-actual-mashup.mp3.
+- limits: demucs stem bleed rides along in both stems; rubberband at
+  1.14x tempo + -4st is audible on close listen; bar alignment is
+  onset-anchored, not downbeat-verified against either song's true
+  bar 1; mono 22050hz stems, so no stereo width. oz's ears are the gate.
