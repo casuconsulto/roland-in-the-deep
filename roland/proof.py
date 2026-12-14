@@ -89,17 +89,35 @@ def extract_layers(song_title: str = "Rolling in the Deep") -> dict:
             [song["id"]],
         )
     ]
+    phrases = []
+    for r in db.execute(
+        "select id, start_s, end_s from phrase where song_id = ? "
+        "order by start_s",
+        [song["id"]],
+    ):
+        pwords = [
+            {"text": w["text"], "start_s": w["start_s"], "end_s": w["end_s"]}
+            for w in db.execute(
+                "select text, start_s, end_s from word where phrase_id = ? "
+                "order by start_s",
+                [r["id"]],
+            )
+        ]
+        phrases.append({"start_s": r["start_s"], "end_s": r["end_s"],
+                        "words": pwords})
     return {"artist": song["artist"], "title": song["title"],
-            "duration_s": song["duration_s"], "stems": stems, "words": words}
+            "duration_s": song["duration_s"], "stems": stems, "words": words,
+            "phrases": phrases}
 
 
-def ensure_mono_stems(layers: dict, sr: int = 22050) -> dict[str, Path]:
+def ensure_mono_stems(layers: dict, sr: int = 22050,
+                      prefix: str = "") -> dict[str, Path]:
     """decode stems to mono wav in data/ via ffmpeg (cached)."""
     import subprocess
 
     out = {}
     for kind in ("vocal", "instrumental"):
-        dst = ROOT / "data" / f"{kind}.wav"
+        dst = ROOT / "data" / f"{prefix}{kind}.wav"
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(

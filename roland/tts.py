@@ -156,3 +156,119 @@ def render_tts_vocal(
     out = lfilter(b_lp, a_lp, out)
     peak = np.max(np.abs(out)) or 1.0
     return (out / peak * 0.85).astype(np.float32)
+
+
+def segment_bounds(weights: list[float], total_len: int) -> list[tuple[int, int]]:
+    """split total_len into contiguous segments proportional to weights."""
+    if not weights:
+        return []
+    w = np.maximum(np.asarray(weights, dtype=np.float64), 1e-6)
+    edges = np.round(np.concatenate([[0], np.cumsum(w) / w.sum() * total_len]))
+    edges = np.maximum.accumulate(edges).astype(int)
+    edges[-1] = total_len
+    return [(int(edges[i]), int(edges[i + 1])) for i in range(len(weights))]
+
+
+def render_phrase_tts_vocal(
+    phrases: list[dict],
+    contour_times: np.ndarray,
+    contour_f0: np.ndarray,
+    sr: int = 22050,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+    voice: str = "cmu_us_kal16",
+    max_stretch: float | None = 2.5,
+) -> np.ndarray:
+    """sing whole phrases: actual tts per phrase, contour bent inside it.
+
+    oz's ruling 2026-12-13: phrase-level tts. word-by-word killed the
+    prosody — every word read off a list, pitch constant per word. here
+    flite speaks the whole phrase with its own phrasing, the phrase is
+    wsola-stretched onto the measured span (same 2.5x cap as the word
+    path, so held notes can't smear it), then repitched segment by
+    segment: segments follow the measured word proportions inside the
+    phrase, each segment's target pitch is the contour median over that
+    word's span, joins crossfaded. contour_f0 should already be in the
+    target register (pitch.map_register). onset stays on the measured
+    phrase timing; if the cap bites, the phrase ends early in its span.
+    """
+    from scipy.signal import butter, lfilter
+
+    from .pitch import track_f0
+    from .stretch import fit_word, resample, wsola
+
+    if end_s is None:
+        end_s = max((p["end_s"] for p in phrases), default=start_s)
+    n = int((end_s - start_s) * sr)
+    out = np.zeros(n, dtype=np.float64)
+    tts = FliteTTS(voice)
+
+    for i, phrase in enumerate(phrases):
+        words = phrase.get("words") or []
+        text = " ".join(w["text"].strip(".,!?;:") for w in words) \
+            or phrase.get("text", "").strip()
+        if not text:
+            continue
+        tts_sr, audio = tts.synthesize(text)
+        if len(audio) == 0:
+            continue
+        natural_dur = len(audio) / tts_sr
+        # base pitch of the spoken phrase, measured once
+        _, f0, _ = track_f0(audio.astype(np.float64), tts_sr,
+                            fmin=60, fmax=400, hop=128, win=1024)
+        base_hz = float(np.median(f0[f0 > 0])) if (f0 > 0).any() else 110.0
+        # phrase-level target pitch for the stretch cap's pitch adjustment
+        in_phrase = (contour_times >= phrase["start_s"]) \
+            & (contour_times <= phrase["end_s"]) & (contour_f0 > 0)
+        phrase_hz = float(np.median(contour_f0[in_phrase])) \
+            if in_phrase.any() else 115.0
+        span = phrase["end_s"] - phrase["start_s"]
+        next_start = phrases[i + 1]["start_s"] if i + 1 < len(phrases) else end_s
+        target_dur = min(max(span, 0.13),
+                         max(next_start - phrase["start_s"], 0.08))
+        target_dur = capped_target_dur(target_dur, natural_dur,
+                                       phrase_hz / base_hz, max_stretch)
+        # stretch the whole phrase first, prosody intact
+        stretched = wsola(audio.astype(np.float64),
+                          max(1, int(target_dur * tts_sr)))
+        # repitch segment-wise, segments = measured word proportions
+        if len(words) > 1:
+            weights = [max(w["end_s"] - w["start_s"], 0.05) for w in words]
+            bent = np.zeros(len(stretched) + tts_sr // 20, dtype=np.float64)
+            fade = max(1, int(0.012 * tts_sr))
+            for (a, b), word in zip(segment_bounds(weights, len(stretched)), words):
+                if b <= a:
+                    continue
+                in_span = (contour_times >= word["start_s"]) \
+                    & (contour_times <= word["end_s"]) & (contour_f0 > 0)
+                target_hz = float(np.median(contour_f0[in_span])) \
+                    if in_span.any() else phrase_hz
+                seg = fit_word(stretched[a:b].astype(np.float32), tts_sr,
+                               (b - a) / tts_sr, target_hz / base_hz)
+                # crossfade the join: overlap the segment head onto the tail
+                head = min(fade, len(seg), a) if a > 0 else 0
+                if head:
+                    ramp = np.linspace(0, 1, head)
+                    bent[a - head:a] = bent[a - head:a] * (1 - ramp) \
+                        + seg[:head] * ramp
+                    bent[a:a + len(seg) - head] += seg[head:]
+                else:
+                    bent[a:a + len(seg)] += seg
+            fitted = bent[:len(stretched)]
+        else:
+            fitted = fit_word(stretched.astype(np.float32), tts_sr,
+                              target_dur, phrase_hz / base_hz).astype(np.float64)
+        if tts_sr != sr:
+            fitted = resample(fitted, tts_sr / sr)
+        # consistent phrase level, same target as the word path
+        rms = float(np.sqrt(np.mean(fitted ** 2))) or 1.0
+        fitted = fitted * min(0.20 / rms, 3.0)
+        i0 = max(0, int((phrase["start_s"] - start_s) * sr))
+        i1 = min(n, i0 + len(fitted))
+        if i1 > i0:
+            out[i0:i1] += fitted[: i1 - i0]
+    # de-hiss, same as word path: fizz above 7khz is banned
+    b_lp, a_lp = butter(2, 7000 / (sr / 2))
+    out = lfilter(b_lp, a_lp, out)
+    peak = np.max(np.abs(out)) or 1.0
+    return (out / peak * 0.85).astype(np.float32)

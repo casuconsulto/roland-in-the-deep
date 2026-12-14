@@ -59,3 +59,40 @@ class TestFlite(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPhraseTTS(unittest.TestCase):
+    def test_segment_bounds_proportional(self):
+        from roland.tts import segment_bounds
+
+        bounds = segment_bounds([1.0, 3.0], 100)
+        self.assertEqual(bounds, [(0, 25), (25, 100)])
+        bounds = segment_bounds([0.5, 0.5, 1.0], 90)
+        self.assertEqual(bounds[0][0], 0)
+        self.assertEqual(bounds[-1][1], 90)
+        self.assertEqual(segment_bounds([], 10), [])
+
+    def test_render_phrase_vocal(self):
+        try:
+            from roland.tts import FliteTTS, render_phrase_tts_vocal
+
+            FliteTTS()
+        except Exception as exc:
+            self.skipTest(str(exc))
+        sr = 22050
+        phrases = [{
+            "start_s": 1.0, "end_s": 3.0,
+            "words": [
+                {"text": "hello", "start_s": 1.0, "end_s": 1.7},
+                {"text": "haunted", "start_s": 1.7, "end_s": 2.4},
+                {"text": "world", "start_s": 2.4, "end_s": 3.0},
+            ],
+        }]
+        times = np.arange(0, 4, 0.01)
+        contour = np.where(times < 2.0, 100.0, 140.0)
+        out = render_phrase_tts_vocal(phrases, times, contour, sr=sr,
+                                      start_s=0.0, end_s=4.0)
+        self.assertEqual(len(out), 4 * sr)
+        # silence before the phrase onset, voice after it
+        self.assertLess(float(np.max(np.abs(out[: int(0.9 * sr)]))), 0.01)
+        self.assertGreater(float(np.max(np.abs(out[sr: 3 * sr]))), 0.05)
