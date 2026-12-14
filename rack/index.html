@@ -175,7 +175,8 @@
     <button id="exportBtn">export json</button>
     <button id="importBtn">import json</button>
     <input id="importFile" type="file" accept="application/json,.json" hidden>
-    <button id="resetBtn">reset demo</button>
+    <button id="emptyBtn" title="start from a blank rack: default params, empty patterns, no notes">new empty project</button>
+    <button id="resetBtn" title="bring back the shipped demo groove exactly">restore demo</button>
   </div>
 </header>
 
@@ -187,7 +188,9 @@
   drum steps cycle off → on → accent. mono steps: tap to select, drag vertically to change pitch.
   chord steps (d-50 / vp-330): tap to select, tap again for gate, editor cycles chord type and length.
   every strip has an echo send into the re-201. arm ○ rec auto and knob moves record into the playing pattern.
-  pattern and section switches land on the next bar; mutes and knobs are immediate.
+  pattern and section switches land on the next bar; mutes and knobs are immediate. stop means silence.
+  new empty project starts blank; restore demo brings the factory groove back; both ask before
+  overwriting a project you have edited (export json keeps a copy forever).
   the demo groove is original; the cover gets orchestrated here in a later slice, privately.</p>
   <p id="saveState">autosave: indexeddb</p>
 </footer>

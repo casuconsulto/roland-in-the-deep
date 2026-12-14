@@ -6,7 +6,7 @@ import {
   REGISTRY, unitDef, paramDef, clampParam, makePattern, resizePattern,
   PATTERN_LENGTHS, STEPS_PER_BAR, chainLayout, resolvePosition, eventsAt,
   isAudible, stepDuration, swingDelay, serializeProject, deserializeProject,
-  resolvedParams, recordAutomation, CHORD_TYPES,
+  resolvedParams, recordAutomation, CHORD_TYPES, createEmptyProject,
 } from './core.js';
 import { createDemoProject } from './demo.js';
 import { createVoice } from './voices.js';
@@ -144,6 +144,11 @@ function tick() {
 async function play() {
   ensureAudio();
   await ctx.resume();
+  // undo stop's silence: echo input back on its (empty) delay line,
+  // master back to the project's level. stop mutated no project state.
+  audioUnits.re201.voice.resume?.();
+  masterGain.gain.cancelScheduledValues(ctx.currentTime);
+  masterGain.gain.setTargetAtTime(project.master, ctx.currentTime, 0.015);
   playing = true;
   nextGlobalStep = 0;
   nextStepTime = ctx.currentTime + 0.06;
@@ -155,10 +160,20 @@ async function play() {
   requestAnimationFrame(drawPlayhead);
 }
 function stop() {
+  // stop means silence (oz, dec 13: the echo kept feedback-looping).
+  // halt the scheduler, drop queued jumps/assignments, kill sustained
+  // voices, flush the re-201 delay line, and ramp the master down fast
+  // so already-scheduled lookahead notes land in silence.
   playing = false;
   clearInterval(timer);
-  if (ctx) for (const def of REGISTRY)
-    audioUnits[def.id].voice.allNotesOff?.(ctx.currentTime);
+  pendingJumpEntry = null;
+  pendingAssignments = [];
+  if (ctx) {
+    for (const def of REGISTRY)
+      audioUnits[def.id].voice.allNotesOff?.(ctx.currentTime);
+    masterGain.gain.cancelScheduledValues(ctx.currentTime);
+    masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+  }
   scheduled.length = 0;
   $('#playBtn').textContent = '▶ play';
   $('#playBtn').classList.remove('playing');
@@ -749,7 +764,10 @@ $('#bpm').oninput = (e) => {
 $('#swing').oninput = (e) => { project.swing = Number(e.target.value); touch(); };
 $('#master').oninput = (e) => {
   project.master = Number(e.target.value);
-  if (masterGain) masterGain.gain.setTargetAtTime(project.master, ctx.currentTime, 0.02);
+  // while stopped the master stays down (stop means silence);
+  // play() restores it to the project level
+  if (masterGain && playing)
+    masterGain.gain.setTargetAtTime(project.master, ctx.currentTime, 0.02);
   touch();
 };
 $('#exportBtn').onclick = () => {
@@ -773,13 +791,27 @@ $('#importFile').onchange = async (e) => {
   }
   e.target.value = '';
 };
-$('#resetBtn').onclick = () => {
-  project = createDemoProject();
+// replace the whole project (blank or demo). confirm first unless the
+// current project is pristine demo/blank — autosave would otherwise be
+// silently overwritten. export json is the keep-it-forever escape hatch.
+function replaceProject(next, label) {
+  const pristine = [createDemoProject(), createEmptyProject()]
+    .some((p) => serializeProject(p) === serializeProject(project));
+  if (!pristine && !confirm(
+    `replace the current project with ${label}?\n\n` +
+    'the current project is autosaved, but this will overwrite that autosave. ' +
+    'export json first if you want to keep it.')) return;
+  if (playing) stop();
+  project = next;
   for (const u of REGISTRY) { editPattern[u.id] = 0; selectedStep[u.id] = 0; }
+  currentEntryIndex = 0;
   renderAll(); applyAllMixer(); touch();
-};
+  $('#saveState').textContent = `${label} loaded — autosaving to indexeddb`;
+}
+$('#emptyBtn').onclick = () => replaceProject(createEmptyProject(), 'a new empty project');
+$('#resetBtn').onclick = () => replaceProject(createDemoProject(), 'the demo groove');
 
 loadAutosave().then((restored) => {
   renderAll();
-  if (restored) $('#saveState').textContent = 'restored autosave from indexeddb — reset demo for the factory groove';
+  if (restored) $('#saveState').textContent = 'restored autosave from indexeddb — restore demo for the factory groove, new empty project for a blank rack';
 });

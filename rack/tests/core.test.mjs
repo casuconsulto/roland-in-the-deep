@@ -274,3 +274,53 @@ test('slice 1 project json still loads (new units default in)', () => {
   assert.ok(back.units.d50.patterns.length >= 1);
   assert.equal(back.units.re201.mixer.send, 0);
 });
+
+// ------------------------------------------- stop means silence / blank
+
+test('echo loop gain stays below unity at any feedback setting', async () => {
+  const { effectiveFeedback, tapeSaturation, MAX_FEEDBACK } = await import('../js/core.js');
+  // small-signal slope of the in-loop saturation must not exceed 1,
+  // or it multiplies the feedback gain into self-oscillation
+  const slope = (tapeSaturation(0.001) - tapeSaturation(-0.001)) / 0.002;
+  assert.ok(slope <= 1.001, `saturation slope ${slope}`);
+  assert.equal(effectiveFeedback(0.92), MAX_FEEDBACK);
+  assert.equal(effectiveFeedback(99), MAX_FEEDBACK);
+  assert.ok(effectiveFeedback(99) * slope < 0.86, 'loop gain below unity with room');
+  // the demo never asks for a near-forever tail either
+  const demo = createDemoProject();
+  for (const pat of demo.units.re201.patterns)
+    for (const v of pat.automation.feedback || [])
+      if (v != null) assert.ok(v <= 0.7, `demo feedback ${v} decays in seconds`);
+});
+
+test('empty project is genuinely blank', async () => {
+  const { createEmptyProject } = await import('../js/core.js');
+  const p = createEmptyProject();
+  assert.equal(p.sections.length, 1);
+  assert.equal(p.chain.length, 1);
+  for (const def of REGISTRY) {
+    const u = p.units[def.id];
+    assert.equal(u.patterns.length, 1, def.id);
+    assert.equal(u.mixer.send, 0, `${def.id} echo send`);
+    assert.equal(u.mixer.mute, false);
+    const pat = u.patterns[0];
+    if (def.kind === 'drum')
+      for (const v of def.voices)
+        assert.ok(pat.steps[v.id].every((s) => !s.on), `${def.id}.${v.id} silent`);
+    else if (def.kind !== 'fx')
+      assert.ok(pat.steps.every((s) => !s.gate), `${def.id} silent`);
+    assert.deepEqual(pat.automation, {});
+  }
+  // nothing sounds at any step (fx heartbeat events aside)
+  for (let s = 0; s < 64; s++)
+    assert.equal(eventsAt(p, s).events.filter((e) => e.kind !== 'fx').length, 0);
+  // round-trips like any project
+  assert.deepEqual(deserializeProject(serializeProject(p)), p);
+});
+
+test('demo restore is deterministic and distinct from blank', async () => {
+  const { createEmptyProject } = await import('../js/core.js');
+  assert.deepEqual(createDemoProject(), createDemoProject());
+  assert.notEqual(serializeProject(createDemoProject()),
+    serializeProject(createEmptyProject()));
+});
