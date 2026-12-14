@@ -43,6 +43,7 @@
   #position { color: var(--muted); font-size: 12px; min-width: 150px; }
 
   #rack { max-width: 980px; margin: 0 auto; padding: 14px 10px 40px; display: grid; gap: 16px; }
+  #rack > * { min-width: 0; } /* many-pattern projects must not blow out phone width */
   .unit {
     content-visibility: auto; contain-intrinsic-size: auto 640px;
     background: var(--u-bg); color: var(--u-ink); border-radius: 10px;
