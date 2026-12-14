@@ -264,8 +264,21 @@ function duplicateCurrentSection() {
   if (dup) appendSection(dup);
 }
 
+let chainSig = null;
 function renderChain() {
   const chain = $('#chain');
+  // perf: chip clicks only move the queued class; rebuild the strip
+  // only when the chain structure actually changed
+  const sig = project.chain.map((c) => {
+    const sec = project.sections.find((x) => x.id === c.sectionId);
+    return `${c.sectionId}:${sec?.name}×${c.repeats}`;
+  }).join('|');
+  if (sig === chainSig && chain.childElementCount) {
+    chain.querySelectorAll('.section-chip').forEach((chip) =>
+      chip.classList.toggle('queued', Number(chip.dataset.entry) === pendingJumpEntry));
+    return;
+  }
+  chainSig = sig;
   chain.innerHTML = '';
   project.chain.forEach((c, i) => {
     if (i) chain.insertAdjacentHTML('beforeend', '<span class="arrow">→</span>');
@@ -452,10 +465,12 @@ function knob(unitId, p) {
   };
   const paintVal = (showReadout = false) => {
     const v = entry.display;
-    val.textContent = fmt(v) + (p.unit ? ` ${p.unit}` : '');
+    const text = fmt(v) + (p.unit ? ` ${p.unit}` : '');
+    if (val.textContent !== text) val.textContent = text;
     if (showReadout) {
       const readout = unitEls[unitId]?.readout;
-      if (readout) readout.textContent = `${p.label} ${val.textContent}`;
+      const rtext = `${p.label} ${text}`;
+      if (readout && readout.textContent !== rtext) readout.textContent = rtext;
     }
   };
   const set = (v) => {
@@ -518,11 +533,31 @@ function miniKnob(label, { min, max, get, set, def, fmt = (v) => v.toFixed(2) })
   return wrap;
 }
 
+const patternBarSig = {};
 function renderPatternBars() {
+  const section = project.sections.find((s) => s.id === currentSectionId());
   for (const def of REGISTRY) {
     const bar = unitEls[def.id]?.patternBar;
     if (!bar) continue;
-    const section = project.sections.find((s) => s.id === currentSectionId());
+    const structSig = project.units[def.id].patterns
+      .map((x) => `${x.name}:${x.length}`).join('|');
+    if (patternBarSig[def.id] === structSig && bar.childElementCount) {
+      // fast path: only edit/in-section highlights + use-label move
+      const pats = project.units[def.id].patterns;
+      [...bar.querySelectorAll(':scope > button')].forEach((btn, i) => {
+        if (i < pats.length) {
+          btn.classList.toggle('on', editPattern[def.id] === i);
+          btn.classList.toggle('in-section', section.patterns[def.id] === i);
+        }
+      });
+      const use = bar.querySelector('.use-btn');
+      if (use) use.textContent = `use in “${section.name}”`;
+      bar.querySelectorAll('.len-bank button').forEach((b) =>
+        b.classList.toggle('on',
+          pats[editPattern[def.id]].length === Number(b.textContent)));
+      continue;
+    }
+    patternBarSig[def.id] = structSig;
     bar.innerHTML = '<span class="plabel">pattern</span>';
     project.units[def.id].patterns.forEach((pat, i) => {
       const btn = document.createElement('button');
@@ -543,12 +578,14 @@ function renderPatternBars() {
     };
     bar.append(add);
     const use = document.createElement('button');
+    use.className = 'use-btn';
     use.textContent = `use in “${section.name}”`;
     use.title = 'assign the edited pattern to the current section (lands on the next bar)';
     use.onclick = () => {
-      const a = { unitId: def.id, patternIndex: editPattern[def.id], sectionId: section.id };
+      const sec = project.sections.find((x) => x.id === currentSectionId());
+      const a = { unitId: def.id, patternIndex: editPattern[def.id], sectionId: sec.id };
       if (playing) pendingAssignments.push(a);
-      else section.patterns[def.id] = a.patternIndex;
+      else sec.patterns[def.id] = a.patternIndex;
       renderPatternBars(); touch();
     };
     bar.append(use);
@@ -598,6 +635,28 @@ function auditionStep(unitId, pattern, index) {
 // accent/slide/chord controls for the selected step live in the editor
 // strip — selection happens on the same tap that gates, so they are
 // always one tap away, never a prerequisite.
+// repaint one gate cell in place (perf: a tap must not rebuild the
+// whole unit body — that was the sluggishness oz felt)
+function paintGateCell(unitId, index) {
+  const pattern = project.units[unitId].patterns[editPattern[unitId]];
+  const st = pattern.steps[index];
+  const cell = unitEls[unitId]?.stepCells?.[index]?.[0];
+  if (!cell || !st) return;
+  const def = unitDef(unitId);
+  cell.classList.toggle('on', st.gate && !st.accent);
+  cell.classList.toggle('accent', st.gate && !!st.accent);
+  cell.classList.toggle('selected', selectedStep[unitId] === index);
+  cell.innerHTML = (st.gate
+    ? (def.kind === 'poly' ? chordLabel(st) : noteName(st.note)) : '·') +
+    (st.slide && st.gate ? '<span class="slide-mark">~</span>' : '');
+}
+function selectStep(unitId, index) {
+  const prev = selectedStep[unitId];
+  selectedStep[unitId] = index;
+  if (prev !== index) paintGateCell(unitId, prev);
+  paintGateCell(unitId, index);
+}
+
 function attachGateStep(cell, unitId, pattern, index, pitchField, defaultPitch, labelOf) {
   const st = pattern.steps[index];
   let startX = null, startY = null, startPitch = defaultPitch;
@@ -624,9 +683,9 @@ function attachGateStep(cell, unitId, pattern, index, pitchField, defaultPitch, 
       const g = classifyStepGesture(dx, dy);
       if (g === 'tap') return;
       mode = g;
-      selectedStep[unitId] = index;
+      selectStep(unitId, index);
       if (mode === 'paint') {
-        paint = { kind: 'gate', unitId, gate: paintGateState(st.gate), visited: new Set() };
+        startPaint({ kind: 'gate', unitId, gate: paintGateState(st.gate), visited: new Set() });
         applyPaint(cell);
         return;
       }
@@ -651,19 +710,21 @@ function attachGateStep(cell, unitId, pattern, index, pitchField, defaultPitch, 
     if (!wasMode && !cancelled) {
       // one tap: gate toggles NOW, selection rides along
       toggleStepGate(st);
-      selectedStep[unitId] = index;
+      selectStep(unitId, index);
       buzz();
       if (st.gate) auditionStep(unitId, pattern, index);
+    } else {
+      paintCell();
     }
-    renderUnitBody(unitId); touch();
+    renderStepEditor(unitId); touch();
   };
   cell.addEventListener('pointerup', () => finish(false));
   cell.addEventListener('pointercancel', () => finish(true));
   cell.onclick = (e) => { // keyboard activation only; pointer handled above
     if (e.detail !== 0) return;
     toggleStepGate(st);
-    selectedStep[unitId] = index;
-    renderUnitBody(unitId); touch();
+    selectStep(unitId, index);
+    renderStepEditor(unitId); touch();
   };
 }
 
@@ -691,6 +752,13 @@ const chordLabel = (st) => noteName(st.root) + st.chord
 // decides the painted state; cells update in place (no re-render, so
 // the drag never loses its target).
 let paint = null;
+function startPaint(p) {
+  paint = p;
+  // cache this unit's cell rects once; hit-testing cached rects is far
+  // cheaper than elementFromPoint over a 1200-node document per move
+  paint.rects = [...document.querySelectorAll(
+    `.unit-${p.unitId} .step[data-paint]`)].map((c) => ({ c, r: c.getBoundingClientRect() }));
+}
 function applyPaint(cell) {
   if (!paint || !cell || paint.visited.has(cell)) return;
   paint.visited.add(cell);
@@ -706,7 +774,7 @@ function applyPaint(cell) {
   } else {
     const st = pattern.steps[index];
     st.gate = paint.gate;
-    selectedStep[unitId] = index;
+    selectStep(unitId, index);
     cell.classList.toggle('on', st.gate && !st.accent);
     cell.classList.toggle('accent', st.gate && !!st.accent);
     const label = st.root != null ? chordLabel(st) : noteName(st.note);
@@ -717,12 +785,78 @@ function applyPaint(cell) {
 }
 document.addEventListener('pointermove', (e) => {
   if (!paint) return;
-  applyPaint(document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-paint]'));
+  const hit = paint.rects?.find(({ r }) =>
+    e.clientX >= r.left && e.clientX <= r.right &&
+    e.clientY >= r.top && e.clientY <= r.bottom);
+  if (hit) applyPaint(hit.c);
 });
 document.addEventListener('pointerup', () => {
-  if (paint) { const u = paint.unitId; paint = null; if (u) renderUnitBody(u); }
+  if (paint) {
+    const u = paint.unitId; paint = null;
+    if (u && unitDef(u).kind !== 'drum') renderStepEditor(u);
+  }
 });
 document.addEventListener('pointercancel', () => { paint = null; });
+
+
+// step editor strip only — taps/drags repaint this + one cell, never
+// the whole unit body (perf pass, oz: "ever so slightly sluggish")
+function renderStepEditor(unitId) {
+  const def = unitDef(unitId);
+  const els = unitEls[unitId];
+  if (!els) return;
+  const pattern = project.units[unitId].patterns[editPattern[unitId]];
+  if (def.kind === 'poly') {
+    const st = pattern.steps[selectedStep[unitId]] || pattern.steps[0];
+    els.editor.innerHTML = '';
+    const mk = (label, fn, on = false) => {
+      const btn = document.createElement('button');
+      btn.textContent = label; if (on) btn.className = 'on';
+      btn.setAttribute('aria-pressed', String(!!on));
+      btn.onclick = () => { fn(); paintGateCell(unitId, selectedStep[unitId]); renderStepEditor(unitId); touch(); };
+      els.editor.append(btn);
+    };
+    els.editor.insertAdjacentHTML('beforeend',
+      `<span>step ${selectedStep[unitId] + 1}: <b>${noteName(st.root)} ${st.chord}</b></span>`);
+    mk('gate', () => { st.gate = !st.gate; }, st.gate);
+    mk('accent', () => { st.accent = !st.accent; }, st.accent);
+    mk('chord ▸', () => {
+      const types = Object.keys(CHORD_TYPES);
+      st.chord = types[(types.indexOf(st.chord) + 1) % types.length];
+    });
+    mk('root −', () => { st.root = Math.max(24, st.root - 1); });
+    mk('root +', () => { st.root = Math.min(84, st.root + 1); });
+    mk('oct −', () => { st.root = Math.max(24, st.root - 12); });
+    mk('oct +', () => { st.root = Math.min(84, st.root + 12); });
+    mk(`len ${st.lengthSteps}`, () => {
+      const lens = [1, 2, 4, 8, 16];
+      st.lengthSteps = lens[(lens.indexOf(st.lengthSteps) + 1) % lens.length];
+    });
+    els.editor.insertAdjacentHTML('beforeend',
+      '<span class="hint">tap = chord on/off · drag ↕ root · drag ↔ paint</span>');
+  } else if (def.kind === 'mono') {
+    const s = pattern.steps[selectedStep[unitId]] || pattern.steps[0];
+    els.editor.innerHTML = '';
+    const mk = (label, fn, on = false) => {
+      const btn = document.createElement('button');
+      btn.textContent = label; if (on) btn.className = 'on';
+      btn.setAttribute('aria-pressed', String(!!on));
+      btn.onclick = () => { fn(); paintGateCell(unitId, selectedStep[unitId]); renderStepEditor(unitId); touch(); };
+      els.editor.append(btn);
+    };
+    els.editor.insertAdjacentHTML('beforeend',
+      `<span>step ${selectedStep[unitId] + 1}: <b>${noteName(s.note)}</b></span>`);
+    mk('gate', () => { s.gate = !s.gate; }, s.gate);
+    mk('accent', () => { s.accent = !s.accent; }, s.accent);
+    mk('slide ~', () => { s.slide = !s.slide; }, s.slide);
+    mk('note −', () => { s.note = Math.max(24, (s.note ?? 45) - 1); });
+    mk('note +', () => { s.note = Math.min(84, (s.note ?? 45) + 1); });
+    mk('oct −', () => { s.note = Math.max(24, (s.note ?? 45) - 12); });
+    mk('oct +', () => { s.note = Math.min(84, (s.note ?? 45) + 12); });
+    els.editor.insertAdjacentHTML('beforeend',
+      '<span class="hint">tap = note on/off · drag ↕ pitch · drag ↔ paint</span>');
+  }
+}
 
 function renderUnitBody(unitId) {
   const def = unitDef(unitId);
@@ -763,12 +897,16 @@ function renderUnitBody(unitId) {
           cell.addEventListener('pointerdown', (e) => {
             e.preventDefault();
             cycle();
-            paint = { kind: 'drum', unitId, state: { on: s.on, accent: s.accent }, visited: new Set() };
+            startPaint({ kind: 'drum', unitId, state: { on: s.on, accent: s.accent }, visited: new Set() });
             applyPaint(cell);
           });
           cell.onclick = (e) => { // keyboard activation only; pointer handled above
             if (e.detail !== 0) return;
-            cycle(); renderUnitBody(unitId); touch();
+            cycle();
+            cell.className = 'step' + (i % 4 === 0 ? ' beat' : '') +
+              (s.on ? (s.accent ? ' accent' : ' on') : '');
+            cell.textContent = s.accent && s.on ? '!' : '';
+            touch();
           };
           register(cell, index);
           steps.append(cell);
@@ -807,33 +945,7 @@ function renderUnitBody(unitId) {
       }
       els.grid.append(steps);
     }
-    const st = pattern.steps[selectedStep[unitId]] || pattern.steps[0];
-    els.editor.innerHTML = '';
-    const mk = (label, fn, on = false) => {
-      const btn = document.createElement('button');
-      btn.textContent = label; if (on) btn.className = 'on';
-      btn.setAttribute('aria-pressed', String(!!on));
-      btn.onclick = () => { fn(); renderUnitBody(unitId); touch(); };
-      els.editor.append(btn);
-    };
-    els.editor.insertAdjacentHTML('beforeend',
-      `<span>step ${selectedStep[unitId] + 1}: <b>${noteName(st.root)} ${st.chord}</b></span>`);
-    mk('gate', () => { st.gate = !st.gate; }, st.gate);
-    mk('accent', () => { st.accent = !st.accent; }, st.accent);
-    mk('chord ▸', () => {
-      const types = Object.keys(CHORD_TYPES);
-      st.chord = types[(types.indexOf(st.chord) + 1) % types.length];
-    });
-    mk('root −', () => { st.root = Math.max(24, st.root - 1); });
-    mk('root +', () => { st.root = Math.min(84, st.root + 1); });
-    mk('oct −', () => { st.root = Math.max(24, st.root - 12); });
-    mk('oct +', () => { st.root = Math.min(84, st.root + 12); });
-    mk(`len ${st.lengthSteps}`, () => {
-      const lens = [1, 2, 4, 8, 16];
-      st.lengthSteps = lens[(lens.indexOf(st.lengthSteps) + 1) % lens.length];
-    });
-    els.editor.insertAdjacentHTML('beforeend',
-      '<span class="hint">tap = chord on/off · drag ↕ root · drag ↔ paint</span>');
+    renderStepEditor(unitId);
   } else {
     for (let b = 0; b < bars; b++) {
       const steps = document.createElement('div');
@@ -846,26 +958,7 @@ function renderUnitBody(unitId) {
       }
       els.grid.append(steps);
     }
-    const s = pattern.steps[selectedStep[unitId]] || pattern.steps[0];
-    els.editor.innerHTML = '';
-    const mk = (label, fn, on = false) => {
-      const btn = document.createElement('button');
-      btn.textContent = label; if (on) btn.className = 'on';
-      btn.setAttribute('aria-pressed', String(!!on));
-      btn.onclick = () => { fn(); renderUnitBody(unitId); touch(); };
-      els.editor.append(btn);
-    };
-    els.editor.insertAdjacentHTML('beforeend',
-      `<span>step ${selectedStep[unitId] + 1}: <b>${noteName(s.note)}</b></span>`);
-    mk('gate', () => { s.gate = !s.gate; }, s.gate);
-    mk('accent', () => { s.accent = !s.accent; }, s.accent);
-    mk('slide ~', () => { s.slide = !s.slide; }, s.slide);
-    mk('note −', () => { s.note = Math.max(24, (s.note ?? 45) - 1); });
-    mk('note +', () => { s.note = Math.min(84, (s.note ?? 45) + 1); });
-    mk('oct −', () => { s.note = Math.max(24, (s.note ?? 45) - 12); });
-    mk('oct +', () => { s.note = Math.min(84, (s.note ?? 45) + 12); });
-    els.editor.insertAdjacentHTML('beforeend',
-      '<span class="hint">tap = note on/off · drag ↕ pitch · drag ↔ paint</span>');
+    renderStepEditor(unitId);
   }
   renderLane(unitId);
 }
@@ -1034,8 +1127,18 @@ function renderUnit(def) {
     }
   }
   renderUnitBody(def.id);
+  els.visible = true;
+  unitObserver.observe(root);
+  root._unitId = def.id;
   return root;
 }
+const unitObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const els = unitEls[e.target._unitId];
+    if (els) els.visible = e.isIntersecting;
+    e.target.classList.toggle('offscreen', !e.isIntersecting);
+  }
+}, { rootMargin: '120px' });
 
 function renderAll() {
   $('#projectName').value = project.name;
@@ -1144,10 +1247,12 @@ function renderChainEditor() {
 // ---------------------------------------------------------------- playhead
 
 let lastDrawnStep = -1;
+let lastPlayheadEls = [], lastLitLeds = [], lastPlayingChip = null, lastLcdSection = null;
 function clearPlayhead() {
-  document.querySelectorAll('.playhead').forEach((el) => el.classList.remove('playhead'));
-  document.querySelectorAll('.led.lit').forEach((el) => el.classList.remove('lit'));
-  document.querySelectorAll('.section-chip.playing').forEach((el) => el.classList.remove('playing'));
+  for (const el of lastPlayheadEls) el.classList.remove('playhead');
+  for (const el of lastLitLeds) el.classList.remove('lit');
+  lastPlayheadEls = []; lastLitLeds = [];
+  lastPlayingChip?.classList.remove('playing'); lastPlayingChip = null;
   lastDrawnStep = -1;
 }
 function drawPlayhead() {
@@ -1158,26 +1263,43 @@ function drawPlayhead() {
   if (current && current.position.globalStep !== lastDrawnStep) {
     lastDrawnStep = current.position.globalStep;
     const pos = current.position;
-    clearPlayheadKeepStep();
-    document.querySelectorAll('.section-chip').forEach((chip) =>
-      chip.classList.toggle('playing', Number(chip.dataset.entry) === pos.entryIndex));
-    $('#position').textContent =
+    for (const el of lastPlayheadEls) el.classList.remove('playhead');
+    lastPlayheadEls = [];
+    const chip = document.querySelector(
+      `.section-chip[data-entry="${pos.entryIndex}"]`);
+    if (chip !== lastPlayingChip) {
+      lastPlayingChip?.classList.remove('playing');
+      chip?.classList.add('playing');
+      lastPlayingChip = chip;
+    }
+    const posText =
       `${pos.section.name} · repeat ${pos.repeatIndex + 1} · bar ${pos.barInSection + 1} · step ${pos.stepInBar + 1}`;
-    paintLcd(pos.section.name);
+    const posEl = $('#position');
+    if (posEl.textContent !== posText) posEl.textContent = posText;
+    if (pos.section.name !== lastLcdSection) {
+      lastLcdSection = pos.section.name;
+      paintLcd(pos.section.name);
+    }
     for (const def of REGISTRY) {
       const els = unitEls[def.id];
+      if (!els || els.visible === false) continue; // offscreen: no dom churn
       const { patternIndex, patternStep } = pos.units[def.id];
-      els.led.classList.toggle('lit', pos.stepInBar % 4 === 0);
+      const lit = pos.stepInBar % 4 === 0;
+      if (els.led.classList.contains('lit') !== lit) {
+        els.led.classList.toggle('lit', lit);
+        if (lit) lastLitLeds.push(els.led);
+      }
       if (editPattern[def.id] === patternIndex) {
-        els.stepCells[patternStep]?.forEach((c) => c.classList.add('playhead'));
-        els.laneCells?.[patternStep]?.forEach((c) => c.classList.add('playhead'));
+        for (const c of els.stepCells[patternStep] || []) {
+          c.classList.add('playhead'); lastPlayheadEls.push(c);
+        }
+        for (const c of els.laneCells?.[patternStep] || []) {
+          c.classList.add('playhead'); lastPlayheadEls.push(c);
+        }
       }
     }
   }
   requestAnimationFrame(drawPlayhead);
-}
-function clearPlayheadKeepStep() {
-  document.querySelectorAll('.playhead').forEach((el) => el.classList.remove('playhead'));
 }
 
 // ------------------------------------------------------------------ wiring
