@@ -1,0 +1,17 @@
+{
+  "embed": {
+    "web": true,
+    "identity": {
+      "title": "the rack \u2014 roland in the deep",
+      "description": "a simple rebirth-like rack environment stocked with roland instruments that pass the rule \u2014 roland, letters-dash-numbers, no samplers",
+      "canonical_url": "https://roland-rack.casuconsulto.click/",
+      "image": "https://roland-rack.casuconsulto.click/og-image.png",
+      "image_alt": "the rack \u2014 roland in the deep title card",
+      "twitter_card": "summary_large_image",
+      "theme_color": "#17161a",
+      "favicon": "/favicon.svg",
+      "manifest": "/manifest.webmanifest"
+    },
+    "image_asset": "og-image.png"
+  }
+}

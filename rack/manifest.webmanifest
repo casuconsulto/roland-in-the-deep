@@ -1,0 +1,22 @@
+{
+  "name": "the rack \u2014 roland in the deep",
+  "short_name": "roland-rack",
+  "description": "a simple rebirth-like rack environment stocked with roland instruments that pass the rule \u2014 roland, letters-dash-numbers, no samplers",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#17161a",
+  "theme_color": "#17161a",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
