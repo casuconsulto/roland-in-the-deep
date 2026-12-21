@@ -1,5 +1,7 @@
 # roland-rack — index
 
+what it is: a simple rebirth-like rack environment stocked with roland instruments that pass the rule — roland, letters-dash-numbers, no samplers
+
 agents: read this first. generated 2026-12-20 from deploy-budget registry + directory listing (casu doctor debt batch); edit freely, facts over prose.
 
 readme heading: the rack
