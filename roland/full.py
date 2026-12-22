@@ -46,6 +46,7 @@ from .proof import ROOT, ensure_mono_stems, extract_layers, load_wav, write_wav
 from .skeleton import (NOTE_NAMES, TRIADS, bass_root_per_beat, chroma,
                        estimate_tempo)
 from .synth import GM_PATCHES, render_events, write_midi
+from .overlay import load_overlay, merge_overlay
 from .tts import render_phrase_tts_vocal
 
 SR = 22050
@@ -221,6 +222,9 @@ def mix_full(backing: np.ndarray, vocal_sig: np.ndarray,
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tag", default="full")
+    ap.add_argument("--overlay", default=None,
+                    help="lyric overlay json (data/lyric-overlay.json) "
+                         "merged over corpus phrases before rendering")
     args = ap.parse_args()
     renders = ROOT / "renders"
     renders.mkdir(parents=True, exist_ok=True)
@@ -232,6 +236,10 @@ def main() -> None:
     duration = layers["duration_s"]
     phrases = layers["phrases"]
     words = layers["words"]
+    overlay_words = []
+    if args.overlay:
+        overlay_words = load_overlay(ROOT / args.overlay)
+        phrases, words = merge_overlay(phrases, words, overlay_words)
 
     # harmony: measured chroma + key-constrained viterbi smoothing
     bpm, phase = estimate_tempo(instrumental, SR)
@@ -274,6 +282,7 @@ def main() -> None:
         "haunted_dial": DIAL,
         "tempo_bpm_measured": bpm,
         "phrases": len(phrases), "words": len(words),
+        "overlay_words": len(overlay_words),
         "palette": {k: {"gm": v[0], "name": GM_PATCHES[v[0]][0],
                         "rationale": v[1]} for k, v in PALETTE.items()},
         "chord_smoothing": "key-constrained viterbi, family "
