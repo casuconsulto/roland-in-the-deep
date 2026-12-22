@@ -185,3 +185,42 @@ renders gitignored, corpus read by path.
 - renders gitignored: full-mix.mp3/wav (228.0s, peak 0.92),
   full-vocal.wav, full-backing.wav, full-recipe.json,
   data/full-skeleton.mid. tests 38/38.
+
+## lyric overlay: gap re-transcription (dec 21)
+
+- method: no third-party lyrics, nothing from memory. the five known
+  phrase gaps (60.9-63.5, 65.4-67.6, 70.2-72.8, 120.3-122.9,
+  208.6-213.5s) re-transcribed from the vocal stem with
+  faster-whisper-small (largest cached model, no download), settings
+  sweep over margin (0 / 0.5 / 2.0s) and temperature (0 / fallback
+  ladder). per gap, the pass with the most gated words wins
+  (probability mass breaks ties). gate: word inside the gap window,
+  whisper probability >= 0.30, not a duplicate of a neighbouring
+  corpus word. survivors live in data/lyric-overlay.json (private,
+  gitignored, provenance per gap); ransom.db untouched.
+  `roland/overlay.py` gate+merge, `tools/retranscribe_gaps.py` runner,
+  `roland.full --overlay` merges at render time.
+- recovered per gap: 60.9-63.5s: 2 words (probs 0.50, 0.44);
+  65.4-67.6s: 2 (0.74, 0.64); 70.2-72.8s: 3 (0.86, 0.80, 1.00);
+  120.3-122.9s: 0 in every pass — honest absence, nothing credible
+  there for whisper-small; 208.6-213.5s: 9 (probs 0.94-0.97, two
+  distinct words repeated, outro backing-vocal shape). total 16.
+- settings sensitivity is the story: margin 2s/temp 0 recovered
+  almost nothing in the chorus gaps (candidates inside the windows
+  scored 0.05-0.37); tight margins with the temperature ladder
+  recovered the chorus words. whisper segment suppression on sung
+  stems is brittle; one setting would have reported false absence.
+- limits, plainly: the line oz named dec 13 is still not recovered —
+  its key words appear in no pass. what came back is gap vocalisation
+  around the chorus phrases and the outro repeat, not the missing
+  lead line; that line may be mis-transcribed inside an existing
+  phrase rather than sitting in a gap, which this method cannot see.
+  recovered words are whisper's hearing of a demucs stem (bleed and
+  backing vocals included), gated but not ear-verified.
+- full-v2 render: absurd palette unchanged, 38 phrases / 342 words
+  (326 corpus + 16 overlay), renders/full-v2-mix.mp3 + full-v2-vocal.wav.
+- score: full-v2 vocal whisper-small 90.6% overlap (310/342,
+  seq 0.902) vs full v1 re-scored same model 89.9% (293/326,
+  seq 0.846). the dec 13 82.5% was whisper-base; not comparable.
+  scorer and recovery share a model family, so treat as diction
+  sanity, not truth. tests 46/46.
