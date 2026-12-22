@@ -61,6 +61,10 @@ def main() -> None:
     ap.add_argument("--margin", type=float, default=2.0,
                     help="context seconds either side of each gap")
     ap.add_argument("--out", default="data/lyric-overlay.json")
+    ap.add_argument("--gaps", default=None,
+                    help="comma list of gap start times to run (default all)")
+    ap.add_argument("--temperature-fallback", action="store_true",
+                    help="whisper default temperature ladder instead of 0")
     args = ap.parse_args()
 
     from faster_whisper import WhisperModel
@@ -69,13 +73,18 @@ def main() -> None:
     existing = existing_words()
     model = WhisperModel(args.model, device="cpu", compute_type="int8")
 
+    windows = GAP_WINDOWS
+    if args.gaps:
+        wanted = {float(x) for x in args.gaps.split(",")}
+        windows = [g for g in GAP_WINDOWS if g[0] in wanted]
     gaps_out = []
-    for gs, ge in GAP_WINDOWS:
+    for gs, ge in windows:
         s = max(0.0, gs - args.margin)
         seg = audio[int(s * 16000):int((ge + args.margin) * 16000)]
+        kwargs = {} if args.temperature_fallback else {"temperature": 0.0}
         segments, _ = model.transcribe(
             seg, language="en", beam_size=5, word_timestamps=True,
-            condition_on_previous_text=False, temperature=0.0)
+            condition_on_previous_text=False, **kwargs)
         candidates = []
         for segment in segments:
             for wd in segment.words or []:
@@ -89,6 +98,10 @@ def main() -> None:
         gaps_out.append({
             "start_s": gs, "end_s": ge,
             "candidates": len(candidates),
+            # audit trail without lyric text: spans/probs/lengths only
+            "candidate_spans": [[c["start_s"], c["end_s"],
+                                 c["probability"], len(c["text"])]
+                                for c in candidates],
             "recovered": [{k: w[k] for k in
                            ("text", "start_s", "end_s", "probability")}
                           for w in kept],
@@ -103,6 +116,7 @@ def main() -> None:
             "model": f"faster-whisper-{args.model} int8 cpu",
             "margin_s": args.margin,
             "min_probability": MIN_PROB,
+            "temperature": "fallback" if args.temperature_fallback else 0.0,
             "source_stem": "data/vocal.wav (demucs vocal, mono 22050)",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "ransom_db_modified": False,
